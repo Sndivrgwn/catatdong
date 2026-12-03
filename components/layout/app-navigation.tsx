@@ -19,15 +19,15 @@ import { logout } from "@/lib/actions/auth";
 import { openQuickAddModal } from "@/components/forms/quick-add-modal";
 
 const SIDEBAR_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/transactions", label: "Transaksi", icon: ArrowLeftRight },
-  { href: "/accounts", label: "Akun & Dompet", icon: Wallet },
-  { href: "/categories", label: "Kategori", icon: Tags },
-  { href: "/budgets", label: "Anggaran", icon: PieChart },
-  { href: "/goals", label: "Tujuan Tabungan", icon: Target },
-  { href: "/recurring", label: "Berulang", icon: Repeat },
-  { href: "/reports", label: "Laporan", icon: BarChart3 },
-  { href: "/settings", label: "Pengaturan", icon: Settings },
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, fullPrefetch: false },
+  { href: "/transactions", label: "Transaksi", icon: ArrowLeftRight, fullPrefetch: true },
+  { href: "/accounts", label: "Akun & Dompet", icon: Wallet, fullPrefetch: false },
+  { href: "/categories", label: "Kategori", icon: Tags, fullPrefetch: false },
+  { href: "/budgets", label: "Anggaran", icon: PieChart, fullPrefetch: true },
+  { href: "/goals", label: "Tujuan Tabungan", icon: Target, fullPrefetch: false },
+  { href: "/recurring", label: "Berulang", icon: Repeat, fullPrefetch: false },
+  { href: "/reports", label: "Laporan", icon: BarChart3, fullPrefetch: true },
+  { href: "/settings", label: "Pengaturan", icon: Settings, fullPrefetch: false },
 ] as const;
 
 export function AppSidebar({
@@ -84,6 +84,7 @@ export function AppSidebar({
             <Link
               key={item.href}
               href={item.href}
+              prefetch={item.fullPrefetch ? true : undefined}
               className={`flex items-center gap-3 rounded-md border-2 px-3 py-2 text-sm font-bold transition-all ${
                 active
                   ? "border-[#121212] bg-[#FFDE59] text-[#121212] shadow-[3px_3px_0px_0px_#121212]"
@@ -151,6 +152,7 @@ export function MobileBottomNav() {
 
         <Link
           href="/transactions"
+          prefetch={true}
           className={`flex flex-col items-center gap-0.5 rounded-md py-1 text-[10px] font-bold ${
             isActive("/transactions")
               ? "text-[#121212]"
@@ -183,6 +185,7 @@ export function MobileBottomNav() {
 
         <Link
           href="/budgets"
+          prefetch={true}
           className={`flex flex-col items-center gap-0.5 rounded-md py-1 text-[10px] font-bold ${
             isActive("/budgets")
               ? "text-[#121212]"

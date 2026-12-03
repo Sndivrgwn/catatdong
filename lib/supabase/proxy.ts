@@ -56,21 +56,22 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  // Gunakan getUser() untuk verifikasi JWT langsung ke server Supabase Auth
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Gunakan getClaims() untuk verifikasi JWT secara lokal via JWKS (WebCrypto)
+  // tanpa round-trip jaringan ke Supabase Auth pada setiap navigasi,
+  // sembari tetap me-refresh token otomatis saat mendekati kedaluwarsa.
+  const { data } = await supabase.auth.getClaims();
+  const isAuthenticated = Boolean(data?.claims?.sub);
 
   const { pathname, search } = request.nextUrl;
 
-  if (!user && isProtectedPath(pathname)) {
+  if (!isAuthenticated && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("next", `${pathname}${search}`);
     return NextResponse.redirect(loginUrl);
   }
 
-  if (user && isAuthRoute(pathname)) {
+  if (isAuthenticated && isAuthRoute(pathname)) {
     const dashboardUrl = request.nextUrl.clone();
     dashboardUrl.pathname = "/dashboard";
     dashboardUrl.search = "";

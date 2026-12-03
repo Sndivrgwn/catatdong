@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import {
   ChevronLeft,
@@ -12,6 +13,7 @@ import {
   type CashflowBarPoint,
 } from "@/components/charts/cashflow-bar-chart";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { formatCurrency } from "@/lib/money";
 import { requireAuthContext } from "@/lib/queries/session";
 
@@ -53,15 +55,20 @@ function formatDeltaPct(current: number, previous: number): string | null {
   return pct >= 0 ? `+${pct}%` : `${pct}%`;
 }
 
-async function ReportsContent({
+async function ReportsLoader({
   searchParams,
 }: {
   searchParams: Promise<ReportsSearchParams>;
 }) {
-  const [params, { supabase, profile, activeWorkspace }] = await Promise.all([
-    searchParams,
-    requireAuthContext(),
-  ]);
+  const params = await searchParams;
+  return <ReportsContent params={params} />;
+}
+
+async function ReportsContent({ params }: { params: ReportsSearchParams }) {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
+  const { supabase, profile, activeWorkspace } = await requireAuthContext();
 
   const locale = profile?.locale ?? "id-ID";
   const currency = profile?.default_currency ?? "IDR";
@@ -491,14 +498,8 @@ export default function ReportsPage({
   searchParams: Promise<ReportsSearchParams>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Menyusun laporan keuangan...
-        </div>
-      }
-    >
-      <ReportsContent searchParams={searchParams} />
+    <Suspense fallback={<PageSkeleton cards={3} />}>
+      <ReportsLoader searchParams={searchParams} />
     </Suspense>
   );
 }

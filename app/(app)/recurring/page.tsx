@@ -1,3 +1,4 @@
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import {
   AlertTriangle,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import { RecurringForm } from "@/components/forms/recurring-form";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import {
   deleteRecurringRule,
   runRecurringRuleNow,
@@ -48,6 +50,9 @@ function estimateMonthlyExpense(
 }
 
 async function RecurringContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { supabase, profile, activeWorkspace } = await requireAuthContext();
   const locale = profile?.locale ?? "id-ID";
   const defaultCurrency = profile?.default_currency ?? "IDR";
@@ -321,13 +326,7 @@ async function RecurringContent() {
 
 export default function RecurringPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat transaksi berulang...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={2} />}>
       <RecurringContent />
     </Suspense>
   );

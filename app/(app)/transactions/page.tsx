@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { Search } from "lucide-react";
 import { CsvImportExport } from "@/components/forms/csv-import-export";
@@ -7,6 +8,7 @@ import {
   TransactionList,
   type TransactionListItem,
 } from "@/components/forms/transaction-list";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { requireAuthContext } from "@/lib/queries/session";
 
 const PAGE_SIZE = 25;
@@ -41,15 +43,20 @@ function buildTransactionsHref(
   return qs ? `/transactions?${qs}` : "/transactions";
 }
 
-async function TransactionsContent({
+async function TransactionsLoader({
   searchParams,
 }: {
   searchParams: Promise<SearchParamsShape>;
 }) {
-  const [params, { supabase, profile, activeWorkspace }] = await Promise.all([
-    searchParams,
-    requireAuthContext(),
-  ]);
+  const params = await searchParams;
+  return <TransactionsContent params={params} />;
+}
+
+async function TransactionsContent({ params }: { params: SearchParamsShape }) {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
+  const { supabase, profile, activeWorkspace } = await requireAuthContext();
 
   const locale = profile?.locale ?? "id-ID";
 
@@ -305,14 +312,8 @@ export default function TransactionsPage({
   searchParams: Promise<SearchParamsShape>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat transaksi...
-        </div>
-      }
-    >
-      <TransactionsContent searchParams={searchParams} />
+    <Suspense fallback={<PageSkeleton cards={2} />}>
+      <TransactionsLoader searchParams={searchParams} />
     </Suspense>
   );
 }

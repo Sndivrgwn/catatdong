@@ -1,7 +1,9 @@
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { Archive, RotateCcw, Wallet } from "lucide-react";
 import { AccountForm } from "@/components/forms/account-form";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { toggleArchiveAccount } from "@/lib/actions/accounts";
 import { formatCurrency } from "@/lib/money";
 import { requireAuthContext } from "@/lib/queries/session";
@@ -16,6 +18,9 @@ const TYPE_LABELS: Record<string, string> = {
 };
 
 async function AccountsContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { supabase, profile, activeWorkspace } = await requireAuthContext();
   const locale = profile?.locale ?? "id-ID";
   const defaultCurrency = profile?.default_currency ?? "IDR";
@@ -167,13 +172,7 @@ async function AccountsContent() {
 
 export default function AccountsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat daftar akun...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={3} />}>
       <AccountsContent />
     </Suspense>
   );

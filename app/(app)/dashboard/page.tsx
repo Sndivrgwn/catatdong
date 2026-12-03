@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import {
   ArrowDownLeft,
@@ -10,6 +11,7 @@ import {
   MonthlyTrendChart,
   type MonthlyTrendPoint,
 } from "@/components/charts/monthly-trend-chart";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { QuickAddButton } from "@/components/ui/quick-add-button";
 import { formatCurrency, getTodayIsoDate } from "@/lib/money";
 import { requireAuthContext } from "@/lib/queries/session";
@@ -37,6 +39,9 @@ function getLastSixMonths(locale: string): {
 }
 
 async function DashboardContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { supabase, profile, activeWorkspace } = await requireAuthContext();
   const locale = profile?.locale ?? "id-ID";
   const defaultCurrency = profile?.default_currency ?? "IDR";
@@ -401,13 +406,7 @@ async function DashboardContent() {
 
 export default function DashboardPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat ringkasan saldo...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={3} />}>
       <DashboardContent />
     </Suspense>
   );

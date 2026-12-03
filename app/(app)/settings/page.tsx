@@ -1,10 +1,15 @@
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { DeleteAccountForm } from "@/components/forms/delete-account-form";
 import { MfaSettings } from "@/components/forms/mfa-settings";
 import { ProfileForm } from "@/components/forms/profile-form";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { requireAuthContext } from "@/lib/queries/session";
 
 async function SettingsContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { user, profile } = await requireAuthContext();
 
   return (
@@ -33,13 +38,7 @@ async function SettingsContent() {
 
 export default function SettingsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat pengaturan...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={2} />}>
       <SettingsContent />
     </Suspense>
   );

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheLife } from "next/cache";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { ArrowLeft } from "lucide-react";
@@ -7,17 +8,23 @@ import {
   ReceiptAttachments,
   type ReceiptAttachmentItem,
 } from "@/components/forms/receipt-attachments";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { requireAuthContext } from "@/lib/queries/session";
 
-async function EditTransactionContent({
+async function EditTransactionLoader({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const [{ id }, { supabase, profile, activeWorkspace }] = await Promise.all([
-    params,
-    requireAuthContext(),
-  ]);
+  const { id } = await params;
+  return <EditTransactionContent id={id} />;
+}
+
+async function EditTransactionContent({ id }: { id: string }) {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
+  const { supabase, profile, activeWorkspace } = await requireAuthContext();
 
   if (!activeWorkspace) {
     notFound();
@@ -110,14 +117,8 @@ export default function TransactionDetailPage({
   params: Promise<{ id: string }>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat detail transaksi...
-        </div>
-      }
-    >
-      <EditTransactionContent params={params} />
+    <Suspense fallback={<PageSkeleton cards={1} />}>
+      <EditTransactionLoader params={params} />
     </Suspense>
   );
 }

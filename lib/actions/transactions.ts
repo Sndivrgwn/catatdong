@@ -84,6 +84,7 @@ export async function createTransaction(
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
   revalidatePath("/budgets");
+  revalidatePath("/reports");
   return { ok: true };
 }
 
@@ -186,6 +187,7 @@ export async function deleteTransaction(formData: FormData): Promise<void> {
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
   revalidatePath("/budgets");
+  revalidatePath("/reports");
 }
 
 export async function bulkDeleteTransactions(
@@ -230,5 +232,6 @@ export async function bulkDeleteTransactions(
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
   revalidatePath("/budgets");
+  revalidatePath("/reports");
   return { ok: true };
 }

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import {
   AlertTriangle,
@@ -9,6 +10,7 @@ import {
 } from "lucide-react";
 import { BudgetForm } from "@/components/forms/budget-form";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import {
   copyPreviousMonthBudgets,
   deleteBudget,
@@ -40,13 +42,20 @@ function shiftMonth(
   return { year: date.getFullYear(), month: date.getMonth() + 1 };
 }
 
-async function BudgetsContent({
+async function BudgetsLoader({
   searchParams,
 }: {
   searchParams: Promise<{ month?: string }>;
 }) {
-  const [{ month: rawMonth }, { supabase, profile, activeWorkspace }] =
-    await Promise.all([searchParams, requireAuthContext()]);
+  const { month } = await searchParams;
+  return <BudgetsContent rawMonth={month} />;
+}
+
+async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
+  const { supabase, profile, activeWorkspace } = await requireAuthContext();
 
   const locale = profile?.locale ?? "id-ID";
   const currency = profile?.default_currency ?? "IDR";
@@ -337,14 +346,8 @@ export default function BudgetsPage({
   searchParams: Promise<{ month?: string }>;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat data anggaran...
-        </div>
-      }
-    >
-      <BudgetsContent searchParams={searchParams} />
+    <Suspense fallback={<PageSkeleton cards={3} />}>
+      <BudgetsLoader searchParams={searchParams} />
     </Suspense>
   );
 }

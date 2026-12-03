@@ -1,24 +1,26 @@
 import { cache } from "react";
+import { cacheLife } from "next/cache";
 import { redirect } from "next/navigation";
-import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
  * Deduplikasi per-request dengan React `cache()`:
- * Meskipun dipanggil di layout.tsx dan page.tsx dalam 1 request yang sama,
- * query `getUser()`, `profiles`, dan `workspaces` hanya dieksekusi SEKALI.
+ * Menggunakan `getClaims()` agar verifikasi JWT dilakukan lokal via JWKS
+ * tanpa round-trip tambahan ke server Supabase Auth pada setiap navigasi.
  */
 export const requireAuthContext = cache(async () => {
-  await connection();
-
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims;
 
-  if (!user) {
+  if (!claims?.sub) {
     redirect("/login");
   }
+
+  const user = {
+    id: claims.sub,
+    email: typeof claims.email === "string" ? claims.email : null,
+  };
 
   const [
     { data: profile, error: profileError },
@@ -88,3 +90,30 @@ export const getActiveAccountsAndCategories = cache(
     };
   }
 );
+
+/**
+ * Data serializable untuk AppShell dengan `'use cache: private'` agar
+ * layout shell di-prefetch & di-cache per sesi di Client Router Cache.
+ */
+export async function getAppShellData() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
+  const { user, profile, activeWorkspace } = await requireAuthContext();
+  const displayName = profile?.full_name || user.email || "Pengguna";
+
+  const { accounts, categories } = activeWorkspace
+    ? await getActiveAccountsAndCategories(activeWorkspace.id)
+    : { accounts: [], categories: [] };
+
+  return {
+    displayName,
+    email: user.email ?? "",
+    locale: profile?.locale ?? "id-ID",
+    activeWorkspace: activeWorkspace
+      ? { id: activeWorkspace.id, name: activeWorkspace.name }
+      : null,
+    accounts,
+    categories,
+  };
+}

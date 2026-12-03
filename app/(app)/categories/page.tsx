@@ -1,11 +1,16 @@
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { Archive, RotateCcw } from "lucide-react";
 import { CategoryForm } from "@/components/forms/category-form";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { toggleArchiveCategory } from "@/lib/actions/categories";
 import { requireAuthContext } from "@/lib/queries/session";
 
 async function CategoriesContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { supabase, activeWorkspace } = await requireAuthContext();
 
   if (!activeWorkspace) {
@@ -150,13 +155,7 @@ async function CategoriesContent() {
 
 export default function CategoriesPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat kategori...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={2} />}>
       <CategoriesContent />
     </Suspense>
   );

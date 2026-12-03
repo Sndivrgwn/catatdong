@@ -1,8 +1,10 @@
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { CheckCircle2, Target, Trash2 } from "lucide-react";
 import { GoalContributionForm } from "@/components/forms/goal-contribution-form";
 import { GoalForm } from "@/components/forms/goal-form";
 import { NeoBadge } from "@/components/ui/neo";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { deleteGoal, toggleGoalCompleted } from "@/lib/actions/goals";
 import { formatCurrency } from "@/lib/money";
 import { requireAuthContext } from "@/lib/queries/session";
@@ -20,6 +22,9 @@ function getMonthsRemaining(targetDate: string | null): number | null {
 }
 
 async function GoalsContent() {
+  "use cache: private";
+  cacheLife({ stale: 300 });
+
   const { supabase, profile, activeWorkspace } = await requireAuthContext();
   const locale = profile?.locale ?? "id-ID";
   const currency = profile?.default_currency ?? "IDR";
@@ -296,13 +301,7 @@ async function GoalsContent() {
 
 export default function GoalsPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="text-sm font-bold text-[#525252]">
-          Memuat tujuan tabungan...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageSkeleton cards={2} />}>
       <GoalsContent />
     </Suspense>
   );

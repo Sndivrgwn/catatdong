@@ -6,25 +6,18 @@ import {
   AppSidebar,
   MobileBottomNav,
 } from "@/components/layout/app-navigation";
-import {
-  getActiveAccountsAndCategories,
-  requireAuthContext,
-} from "@/lib/queries/session";
+import { getAppShellData } from "@/lib/queries/session";
 
 async function AppShell({ children }: { children: React.ReactNode }) {
-  const { user, profile, activeWorkspace } = await requireAuthContext();
-  const displayName = profile?.full_name || user.email || "Pengguna";
-
-  const { accounts, categories } = activeWorkspace
-    ? await getActiveAccountsAndCategories(activeWorkspace.id)
-    : { accounts: [], categories: [] };
+  const { displayName, email, locale, activeWorkspace, accounts, categories } =
+    await getAppShellData();
 
   return (
     <div className="flex min-h-screen bg-[#FAF9F6] text-[#121212]">
       <AppSidebar
         workspaceName={activeWorkspace?.name ?? "Workspace"}
         displayName={displayName}
-        email={user.email ?? ""}
+        email={email}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -50,6 +43,7 @@ async function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-1.5">
             <Link
               href="/reports"
+              prefetch={true}
               aria-label="Laporan"
               className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-[#FAF9F6] active:bg-[#FFDE59]"
             >
@@ -97,7 +91,7 @@ async function AppShell({ children }: { children: React.ReactNode }) {
         workspaceId={activeWorkspace?.id ?? null}
         accounts={accounts}
         categories={categories}
-        locale={profile?.locale ?? "id-ID"}
+        locale={locale}
       />
     </div>
   );
