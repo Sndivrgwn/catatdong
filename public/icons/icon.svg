@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#FAF9F6" />
+  <rect x="64" y="64" width="368" height="368" rx="64" fill="#121212" transform="translate(20 20)" />
+  <rect x="64" y="64" width="368" height="368" rx="64" fill="#FFDE59" stroke="#121212" stroke-width="24" />
+  <text
+    x="248"
+    y="328"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, sans-serif"
+    font-size="250"
+    font-weight="900"
+    fill="#121212"
+  >
+    C
+  </text>
+</svg>
