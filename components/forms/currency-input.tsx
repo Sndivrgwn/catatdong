@@ -39,7 +39,7 @@ export function CurrencyInput({
         onChange={(e) => {
           setRawValue(sanitizeMoneyInput(e.target.value, allowDecimals));
         }}
-        className="neo-input font-money pl-12 text-sm font-bold"
+        className="neo-input font-money pl-14 text-sm font-bold"
       />
     </div>
   );

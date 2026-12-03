@@ -40,9 +40,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="id"
+      suppressHydrationWarning
       className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#FAF9F6] text-[#121212] font-sans selection:bg-[#FFDE59] selection:text-[#121212]">
+      <body
+        suppressHydrationWarning
+        className="min-h-full flex flex-col bg-[#FAF9F6] text-[#121212] font-sans selection:bg-[#FFDE59] selection:text-[#121212]"
+      >
         {children}
       </body>
     </html>
