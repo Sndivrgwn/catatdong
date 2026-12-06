@@ -120,7 +120,47 @@ export async function registerWithPassword(
   });
 
   if (error) {
-    return { error: "Pendaftaran gagal. Pastikan email valid dan kata sandi cukup kuat." };
+    console.error("[registerWithPassword_error]", {
+      code: error.code,
+      status: error.status,
+      message: error.message,
+    });
+
+    if (
+      error.code === "over_email_send_rate_limit" ||
+      error.status === 429
+    ) {
+      return {
+        error:
+          "Batas pengiriman email verifikasi Supabase tercapai. Tunggu beberapa saat atau gunakan Custom SMTP / nonaktifkan Confirm Email sementara saat testing.",
+      };
+    }
+
+    if (error.code === "user_already_exists") {
+      return {
+        error: "Alamat email ini sudah terdaftar. Silakan langsung masuk.",
+      };
+    }
+
+    if (error.code === "weak_password") {
+      return {
+        error:
+          "Kata sandi terlalu lemah. Gunakan kombinasi huruf besar, kecil, angka, dan simbol.",
+      };
+    }
+
+    if (error.code === "email_address_invalid") {
+      return {
+        error: "Format atau domain email tidak valid.",
+      };
+    }
+
+    return {
+      error:
+        process.env.NODE_ENV === "development"
+          ? `Pendaftaran gagal: ${error.message}`
+          : "Pendaftaran gagal. Pastikan email valid dan kata sandi cukup kuat.",
+    };
   }
 
   // Jika verifikasi email nonaktif di dev, session langsung tersedia
