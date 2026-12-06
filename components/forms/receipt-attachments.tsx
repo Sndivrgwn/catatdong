@@ -1,8 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { ExternalLink, FileText, Paperclip, Trash2, Upload } from "lucide-react";
+import { useOptimistic, useState, useTransition } from "react";
+import {
+  ExternalLink,
+  FileText,
+  Paperclip,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
+import { useToast } from "@/components/ui/toast-provider";
 import { deleteAttachment } from "@/lib/actions/attachments";
 
 export type ReceiptAttachmentItem = {
@@ -29,9 +37,19 @@ export function ReceiptAttachments({
   attachments: ReceiptAttachmentItem[];
 }) {
   const router = useRouter();
+  const { toast } = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmTarget, setConfirmTarget] =
+    useState<ReceiptAttachmentItem | null>(null);
+  const [, startTransition] = useTransition();
+
+  const [optimisticAttachments, removeOptimisticAttachment] = useOptimistic(
+    attachments,
+    (current, idToRemove: string) =>
+      current.filter((att) => att.id !== idToRemove)
+  );
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
@@ -59,6 +77,7 @@ export function ReceiptAttachments({
       }
 
       setFile(null);
+      toast({ message: "Lampiran struk berhasil diunggah", variant: "success" });
       router.refresh();
     } catch {
       setError("Terjadi gangguan jaringan saat mengunggah file.");
@@ -67,12 +86,31 @@ export function ReceiptAttachments({
     }
   }
 
+  function handleConfirmDelete() {
+    if (!confirmTarget) return;
+    const target = confirmTarget;
+    setConfirmTarget(null);
+
+    startTransition(async () => {
+      removeOptimisticAttachment(target.id);
+      const res = await deleteAttachment(target.id, transactionId);
+      if (!res.ok) {
+        toast({
+          message: res.error ?? "Gagal menghapus lampiran.",
+          variant: "error",
+        });
+        return;
+      }
+      toast({ message: "Lampiran struk dihapus", variant: "success" });
+    });
+  }
+
   return (
     <section className="neo-card space-y-5 p-6">
       <div>
         <h2 className="inline-flex items-center gap-2 text-lg font-extrabold">
           <Paperclip className="h-5 w-5" strokeWidth={2.5} />
-          Lampiran Struk ({attachments.length})
+          Lampiran Struk ({optimisticAttachments.length})
         </h2>
         <p className="mt-0.5 text-xs font-medium text-[#525252]">
           Disimpan di bucket privat. Format JPG, PNG, WebP, atau PDF maksimal 5
@@ -110,13 +148,13 @@ export function ReceiptAttachments({
         </button>
       </form>
 
-      {attachments.length === 0 ? (
+      {optimisticAttachments.length === 0 ? (
         <div className="rounded-lg border-2 border-dashed border-[#121212] bg-[#FAF9F6] p-6 text-center text-xs font-bold text-[#525252]">
           Belum ada lampiran struk untuk transaksi ini.
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
-          {attachments.map((att) => {
+          {optimisticAttachments.map((att) => {
             const isImage = att.mime_type.startsWith("image/");
             return (
               <div
@@ -172,21 +210,14 @@ export function ReceiptAttachments({
                       </a>
                     ) : null}
 
-                    <form action={deleteAttachment}>
-                      <input type="hidden" name="id" value={att.id} />
-                      <input
-                        type="hidden"
-                        name="transaction_id"
-                        value={transactionId}
-                      />
-                      <button
-                        type="submit"
-                        aria-label="Hapus lampiran"
-                        className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-white hover:bg-[#FF6B6B]"
-                      >
-                        <Trash2 className="h-4 w-4" strokeWidth={2.5} />
-                      </button>
-                    </form>
+                    <button
+                      type="button"
+                      aria-label="Hapus lampiran"
+                      onClick={() => setConfirmTarget(att)}
+                      className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-white hover:bg-[#FF6B6B] active:translate-y-px"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={2.5} />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -194,6 +225,15 @@ export function ReceiptAttachments({
           })}
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(confirmTarget)}
+        title="Hapus lampiran struk?"
+        description="Lampiran ini akan dihapus permanen dari penyimpanan."
+        confirmLabel="Hapus Lampiran"
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmTarget(null)}
+      />
     </section>
   );
 }

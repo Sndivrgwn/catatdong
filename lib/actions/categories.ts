@@ -60,17 +60,26 @@ export async function createCategory(
   return { ok: true };
 }
 
-export async function toggleArchiveCategory(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  const nextArchived = formData.get("is_archived") === "true";
-
-  if (!id) return;
+export async function toggleArchiveCategory(
+  id: string,
+  nextArchived: boolean
+): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID kategori tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
+
+  const { success } = await ratelimitMutation.limit(user.id);
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
   const { error } = await supabase
     .from("categories")
@@ -82,9 +91,15 @@ export async function toggleArchiveCategory(formData: FormData): Promise<void> {
       code: error.code,
       userId: user.id,
     });
-    return;
+    return {
+      ok: false,
+      error: nextArchived
+        ? "Gagal mengarsipkan kategori."
+        : "Gagal memulihkan kategori.",
+    };
   }
 
   revalidatePath("/categories");
   revalidatePath("/transactions");
+  return { ok: true };
 }

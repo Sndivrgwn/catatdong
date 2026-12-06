@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useOptimistic, useState, useTransition } from "react";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -9,10 +9,12 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { QuickAddButton } from "@/components/ui/quick-add-button";
+import { useToast } from "@/components/ui/toast-provider";
 import {
   bulkDeleteTransactions,
-  deleteTransaction,
+  deleteTransactionById,
 } from "@/lib/actions/transactions";
 import { formatCurrency, getTodayIsoDate } from "@/lib/money";
 
@@ -54,12 +56,28 @@ export function TransactionList({
   items: TransactionListItem[];
   locale?: string;
 }) {
+  const { toast } = useToast();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+  const [pendingUndoIds, setPendingUndoIds] = useState<string[]>([]);
+  const [, startTransition] = useTransition();
+
+  const [optimisticItems, removeOptimisticIds] = useOptimistic(
+    items,
+    (currentItems, idsToRemove: string[]) => {
+      const removeSet = new Set(idsToRemove);
+      return currentItems.filter((item) => !removeSet.has(item.id));
+    }
+  );
+
+  const visibleItems = useMemo(() => {
+    if (pendingUndoIds.length === 0) return optimisticItems;
+    const hiddenSet = new Set(pendingUndoIds);
+    return optimisticItems.filter((item) => !hiddenSet.has(item.id));
+  }, [optimisticItems, pendingUndoIds]);
 
   const allSelected =
-    items.length > 0 && selectedIds.length === items.length;
+    visibleItems.length > 0 && selectedIds.length === visibleItems.length;
 
   const groupedByDate = useMemo(() => {
     const map = new Map<
@@ -72,7 +90,7 @@ export function TransactionList({
       }
     >();
 
-    for (const item of items) {
+    for (const item of visibleItems) {
       const existing = map.get(item.transaction_date);
       if (existing) {
         existing.items.push(item);
@@ -90,7 +108,7 @@ export function TransactionList({
     }
 
     return Array.from(map.values());
-  }, [items]);
+  }, [visibleItems]);
 
   function toggleOne(id: string) {
     setSelectedIds((prev) =>
@@ -102,24 +120,72 @@ export function TransactionList({
     if (allSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(items.map((item) => item.id));
+      setSelectedIds(visibleItems.map((item) => item.id));
     }
   }
 
-  function handleBulkDelete() {
-    if (selectedIds.length === 0) return;
-    setError(null);
-    startTransition(async () => {
-      const res = await bulkDeleteTransactions(selectedIds);
-      if (!res.ok) {
-        setError(res.error ?? "Gagal menghapus transaksi.");
-        return;
-      }
-      setSelectedIds([]);
+  function handleSingleDelete(tx: TransactionListItem) {
+    setPendingUndoIds((prev) =>
+      prev.includes(tx.id) ? prev : [...prev, tx.id]
+    );
+    setSelectedIds((prev) => prev.filter((id) => id !== tx.id));
+
+    const label =
+      tx.type === "transfer"
+        ? `Transfer ${tx.accountName}`
+        : tx.payee || tx.categoryName || "Transaksi";
+
+    toast({
+      message: `${label} dihapus`,
+      variant: "default",
+      duration: 4000,
+      action: {
+        label: "Urungkan",
+        onClick: () => {
+          setPendingUndoIds((prev) => prev.filter((id) => id !== tx.id));
+        },
+      },
+      onCommit: () => {
+        startTransition(async () => {
+          removeOptimisticIds([tx.id]);
+          const res = await deleteTransactionById(tx.id);
+          setPendingUndoIds((prev) => prev.filter((id) => id !== tx.id));
+          if (!res.ok) {
+            toast({
+              message: res.error ?? "Gagal menghapus transaksi.",
+              variant: "error",
+            });
+          }
+        });
+      },
     });
   }
 
-  if (items.length === 0) {
+  function handleConfirmBulkDelete() {
+    const idsToDelete = [...selectedIds];
+    if (idsToDelete.length === 0) return;
+
+    setConfirmBulkOpen(false);
+    setSelectedIds([]);
+
+    startTransition(async () => {
+      removeOptimisticIds(idsToDelete);
+      const res = await bulkDeleteTransactions(idsToDelete);
+      if (!res.ok) {
+        toast({
+          message: res.error ?? "Gagal menghapus transaksi terpilih.",
+          variant: "error",
+        });
+        return;
+      }
+      toast({
+        message: `${idsToDelete.length} transaksi dihapus`,
+        variant: "success",
+      });
+    });
+  }
+
+  if (visibleItems.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-[#121212] bg-white p-10 text-center">
         <p className="text-sm font-extrabold text-[#121212]">
@@ -135,15 +201,6 @@ export function TransactionList({
 
   return (
     <div className="space-y-4">
-      {error ? (
-        <div
-          role="alert"
-          className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
-        >
-          {error}
-        </div>
-      ) : null}
-
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border-2 border-[#121212] bg-white px-4 py-2.5 text-xs font-bold">
         <label className="inline-flex cursor-pointer items-center gap-2 text-[#121212]">
           <input
@@ -152,20 +209,17 @@ export function TransactionList({
             onChange={toggleAll}
             className="h-4 w-4 accent-[#121212]"
           />
-          Pilih semua ({items.length})
+          Pilih semua ({visibleItems.length})
         </label>
 
         {selectedIds.length > 0 ? (
           <button
             type="button"
-            disabled={isPending}
-            onClick={handleBulkDelete}
+            onClick={() => setConfirmBulkOpen(true)}
             className="neo-btn neo-btn-danger px-3 py-1 text-xs"
           >
             <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
-            {isPending
-              ? "Menghapus..."
-              : `Hapus terpilih (${selectedIds.length})`}
+            Hapus terpilih ({selectedIds.length})
           </button>
         ) : null}
       </div>
@@ -182,7 +236,12 @@ export function TransactionList({
                 <span className="font-money text-xs font-bold text-[#525252]">
                   Keluar:{" "}
                   <strong className="text-[#121212]">
-                    -{formatCurrency(group.expenseSubtotal, group.currency, locale)}
+                    -
+                    {formatCurrency(
+                      group.expenseSubtotal,
+                      group.currency,
+                      locale
+                    )}
                   </strong>
                 </span>
               ) : null}
@@ -288,16 +347,14 @@ export function TransactionList({
                         <Pencil className="h-3.5 w-3.5" strokeWidth={2.5} />
                       </Link>
 
-                      <form action={deleteTransaction}>
-                        <input type="hidden" name="id" value={tx.id} />
-                        <button
-                          type="submit"
-                          aria-label="Hapus transaksi"
-                          className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-white hover:bg-[#FF6B6B] sm:h-8 sm:w-8"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
-                        </button>
-                      </form>
+                      <button
+                        type="button"
+                        aria-label="Hapus transaksi"
+                        onClick={() => handleSingleDelete(tx)}
+                        className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-white hover:bg-[#FF6B6B] active:translate-y-px sm:h-8 sm:w-8"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={2.5} />
+                      </button>
                     </div>
                   </li>
                 );
@@ -306,6 +363,15 @@ export function TransactionList({
           </div>
         ))}
       </div>
+
+      <ConfirmModal
+        open={confirmBulkOpen}
+        title={`Hapus ${selectedIds.length} transaksi?`}
+        description="Transaksi terpilih akan dihapus permanen dan saldo akun akan otomatis disesuaikan."
+        confirmLabel={`Hapus (${selectedIds.length})`}
+        onConfirm={handleConfirmBulkDelete}
+        onCancel={() => setConfirmBulkOpen(false)}
+      />
     </div>
   );
 }

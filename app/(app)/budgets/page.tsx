@@ -1,21 +1,14 @@
 import Link from "next/link";
 import { cacheLife } from "next/cache";
 import { Suspense } from "react";
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Trash2,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { BudgetForm } from "@/components/forms/budget-form";
-import { NeoBadge } from "@/components/ui/neo";
-import { PageSkeleton } from "@/components/ui/page-skeleton";
 import {
-  copyPreviousMonthBudgets,
-  deleteBudget,
-} from "@/lib/actions/budgets";
-import { formatCurrency } from "@/lib/money";
+  BudgetSection,
+  CopyPreviousBudgetsButton,
+  type BudgetListRow,
+} from "@/components/forms/budget-list";
+import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { requireAuthContext } from "@/lib/queries/session";
 
 function parseMonthParam(rawMonth?: string): { year: number; month: number } {
@@ -115,7 +108,7 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
     );
   }
 
-  const budgetRows = (budgets ?? [])
+  const budgetRows: BudgetListRow[] = (budgets ?? [])
     .map((b) => {
       const cat = categoryMap.get(b.category_id);
       const limit = Number(b.amount);
@@ -133,10 +126,6 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
     })
     .sort((a, b) => b.pct - a.pct);
 
-  const totalBudget = budgetRows.reduce((sum, r) => sum + r.limit, 0);
-  const totalSpent = budgetRows.reduce((sum, r) => sum + r.spent, 0);
-  const totalRemaining = totalBudget - totalSpent;
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -148,22 +137,11 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
         </div>
 
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-          <form action={copyPreviousMonthBudgets} className="w-full sm:w-auto">
-            <input
-              type="hidden"
-              name="workspace_id"
-              value={activeWorkspace.id}
-            />
-            <input type="hidden" name="source_period" value={prevPeriodStart} />
-            <input type="hidden" name="target_period" value={periodStart} />
-            <button
-              type="submit"
-              className="neo-btn neo-btn-secondary w-full px-3 py-2 text-xs sm:w-auto"
-            >
-              <Copy className="h-3.5 w-3.5" strokeWidth={2.5} />
-              Salin Anggaran Bulan Lalu
-            </button>
-          </form>
+          <CopyPreviousBudgetsButton
+            workspaceId={activeWorkspace.id}
+            sourcePeriod={prevPeriodStart}
+            targetPeriod={periodStart}
+          />
 
           <div className="inline-flex w-full items-center justify-between gap-1 rounded-md border-2 border-[#121212] bg-white px-2 py-1.5 text-sm font-bold shadow-[3px_3px_0px_0px_#121212] sm:w-auto">
             <Link
@@ -187,155 +165,21 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
         </div>
       </div>
 
-      {/* Ringkasan Anggaran */}
-      <section className="grid gap-4 sm:grid-cols-3">
-        <div className="neo-card p-5">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#525252]">
-            Total Anggaran
-          </p>
-          <p className="font-money mt-2 text-2xl font-bold">
-            {formatCurrency(totalBudget, currency, locale)}
-          </p>
-        </div>
-        <div className="neo-card bg-[#FF6B6B] p-5">
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#121212]">
-            Total Terpakai
-          </p>
-          <p className="font-money mt-2 text-2xl font-bold text-[#121212]">
-            {formatCurrency(totalSpent, currency, locale)}
-          </p>
-        </div>
-        <div
-          className={`neo-card p-5 ${
-            totalRemaining < 0 ? "bg-[#FB923C]" : "bg-[#4ADE80]"
-          }`}
-        >
-          <p className="text-xs font-extrabold uppercase tracking-wider text-[#121212]">
-            Sisa Anggaran
-          </p>
-          <p className="font-money mt-2 text-2xl font-bold text-[#121212]">
-            {formatCurrency(totalRemaining, currency, locale)}
-          </p>
-        </div>
-      </section>
-
-      <BudgetForm
-        workspaceId={activeWorkspace.id}
-        categories={activeCategories}
-        defaultMonth={currentMonthKey}
+      <BudgetSection
+        rows={budgetRows}
+        monthLabel={monthLabel}
         currency={currency}
         locale={locale}
+        formSlot={
+          <BudgetForm
+            workspaceId={activeWorkspace.id}
+            categories={activeCategories}
+            defaultMonth={currentMonthKey}
+            currency={currency}
+            locale={locale}
+          />
+        }
       />
-
-      {/* Daftar Progress Anggaran Neobrutalism (24px bordered bars) */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#525252]">
-          Daftar Anggaran ({budgetRows.length})
-        </h2>
-
-        {budgetRows.length === 0 ? (
-          <div className="rounded-lg border-2 border-dashed border-[#121212] bg-white p-8 text-center text-sm font-bold text-[#525252]">
-            Belum ada anggaran untuk {monthLabel}. Atur di atas atau klik
-            &ldquo;Salin Anggaran Bulan Lalu&rdquo;.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {budgetRows.map((row) => {
-              const isOver = row.pct >= 100;
-              const isWarning = !isOver && row.pct >= 80;
-              const barBg = isOver
-                ? "bg-[#FF6B6B]"
-                : isWarning
-                  ? "bg-[#FB923C]"
-                  : "bg-[#4ADE80]";
-              const barWidth = Math.min(row.pct, 100);
-
-              return (
-                <div key={row.id} className="neo-card p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span
-                        className="h-3.5 w-3.5 rounded-full border-2 border-[#121212]"
-                        style={{ backgroundColor: row.categoryColor }}
-                      />
-                      <span className="text-base font-extrabold">
-                        {row.categoryName}
-                      </span>
-
-                      {isOver ? (
-                        <NeoBadge variant="expense">
-                          <AlertTriangle
-                            className="h-3 w-3"
-                            strokeWidth={2.5}
-                          />
-                          Overbudget
-                        </NeoBadge>
-                      ) : isWarning ? (
-                        <NeoBadge variant="warning">
-                          <AlertTriangle
-                            className="h-3 w-3"
-                            strokeWidth={2.5}
-                          />
-                          Hampir Habis!
-                        </NeoBadge>
-                      ) : null}
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <span className="font-money text-base font-bold">
-                        {Math.round(row.pct)}%
-                      </span>
-                      <form action={deleteBudget}>
-                        <input type="hidden" name="id" value={row.id} />
-                        <button
-                          type="submit"
-                          aria-label="Hapus anggaran"
-                          className="flex h-8 w-8 items-center justify-center rounded-md border-2 border-[#121212] bg-white hover:bg-[#FF6B6B]"
-                        >
-                          <Trash2 className="h-4 w-4" strokeWidth={2.5} />
-                        </button>
-                      </form>
-                    </div>
-                  </div>
-
-                  {/* 24px Neobrutalism Progress Bar */}
-                  <div className="mt-3 h-6 w-full overflow-hidden rounded-sm border-2 border-[#121212] bg-[#FAF9F6]">
-                    <div
-                      className={`h-full transition-all ${barBg} ${
-                        barWidth > 0 && barWidth < 100
-                          ? "border-r-2 border-[#121212]"
-                          : ""
-                      }`}
-                      style={{ width: `${barWidth}%` }}
-                    />
-                  </div>
-
-                  <div className="mt-2.5 flex flex-wrap justify-between gap-2 text-xs font-bold text-[#525252]">
-                    <span>
-                      Terpakai:{" "}
-                      <span className="font-money text-[#121212]">
-                        {formatCurrency(row.spent, currency, locale)}
-                      </span>{" "}
-                      /{" "}
-                      <span className="font-money">
-                        {formatCurrency(row.limit, currency, locale)}
-                      </span>
-                    </span>
-                    <span className="font-money text-[#121212]">
-                      {row.remaining >= 0 ? "Sisa: " : "Kelebihan: "}
-                      {formatCurrency(
-                        Math.abs(row.remaining),
-                        currency,
-                        locale
-                      )}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

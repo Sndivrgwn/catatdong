@@ -6,6 +6,7 @@ import {
   AppSidebar,
   MobileBottomNav,
 } from "@/components/layout/app-navigation";
+import { ToastProvider } from "@/components/ui/toast-provider";
 import { getAppShellData } from "@/lib/queries/session";
 
 async function AppShell({ children }: { children: React.ReactNode }) {
@@ -103,14 +104,16 @@ export default function ProtectedAppLayout({
   children: React.ReactNode;
 }) {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#FAF9F6] text-sm font-bold text-[#121212]">
-          Memuat ruang kerja...
-        </div>
-      }
-    >
-      <AppShell>{children}</AppShell>
-    </Suspense>
+    <ToastProvider>
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[#FAF9F6] text-sm font-bold text-[#121212]">
+            Memuat ruang kerja...
+          </div>
+        }
+      >
+        <AppShell>{children}</AppShell>
+      </Suspense>
+    </ToastProvider>
   );
 }

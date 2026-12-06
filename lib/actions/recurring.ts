@@ -81,40 +81,61 @@ export async function createRecurringRule(
   return { ok: true };
 }
 
-export async function toggleRecurringActive(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  const isActive = formData.get("is_active") === "true";
-  if (!id) return;
+export async function toggleRecurringActive(
+  id: string,
+  isActive: boolean
+): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID jadwal tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
-  await supabase
+  const { error } = await supabase
     .from("recurring_rules")
     .update({ is_active: isActive })
     .eq("id", id);
 
+  if (error) {
+    console.error("[toggleRecurringActive_error]", {
+      code: error.code,
+      userId: user.id,
+    });
+    return { ok: false, error: "Gagal memperbarui status jadwal." };
+  }
+
   revalidatePath("/recurring");
+  return { ok: true };
 }
 
-export async function runRecurringRuleNow(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
+export async function runRecurringRuleNow(id: string): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID jadwal tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
   const { data: rule } = await supabase
     .from("recurring_rules")
@@ -124,7 +145,9 @@ export async function runRecurringRuleNow(formData: FormData): Promise<void> {
     .eq("id", id)
     .single();
 
-  if (!rule) return;
+  if (!rule) {
+    return { ok: false, error: "Jadwal tidak ditemukan." };
+  }
 
   const { error: insertError } = await supabase.from("transactions").insert({
     workspace_id: rule.workspace_id,
@@ -143,7 +166,7 @@ export async function runRecurringRuleNow(formData: FormData): Promise<void> {
       code: insertError.code,
       userId: user.id,
     });
-    return;
+    return { ok: false, error: "Gagal mencatat transaksi dari jadwal." };
   }
 
   const nextDate = advanceIsoDate(
@@ -166,21 +189,40 @@ export async function runRecurringRuleNow(formData: FormData): Promise<void> {
   revalidatePath("/dashboard");
   revalidatePath("/accounts");
   revalidatePath("/budgets");
+  return { ok: true };
 }
 
-export async function deleteRecurringRule(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
+export async function deleteRecurringRule(id: string): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID jadwal tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
-  await supabase.from("recurring_rules").delete().eq("id", id);
+  const { error } = await supabase
+    .from("recurring_rules")
+    .delete()
+    .eq("id", id);
+
+  if (error) {
+    console.error("[deleteRecurringRule_error]", {
+      code: error.code,
+      userId: user.id,
+    });
+    return { ok: false, error: "Gagal menghapus jadwal berulang." };
+  }
+
   revalidatePath("/recurring");
+  return { ok: true };
 }

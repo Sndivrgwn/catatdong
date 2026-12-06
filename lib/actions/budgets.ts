@@ -54,15 +54,23 @@ export async function upsertBudget(
   return { ok: true };
 }
 
-export async function deleteBudget(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
+export async function deleteBudget(id: string): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID anggaran tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
+
+  const { success } = await ratelimitMutation.limit(user.id);
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
   const { error } = await supabase.from("budgets").delete().eq("id", id);
 
@@ -71,44 +79,58 @@ export async function deleteBudget(formData: FormData): Promise<void> {
       code: error.code,
       userId: user.id,
     });
-    return;
+    return { ok: false, error: "Gagal menghapus anggaran." };
   }
 
   revalidatePath("/budgets");
   revalidatePath("/dashboard");
+  return { ok: true };
 }
 
-export async function copyPreviousMonthBudgets(
-  formData: FormData
-): Promise<void> {
-  const workspaceId = String(formData.get("workspace_id") ?? "").trim();
-  const targetPeriod = String(formData.get("target_period") ?? "").trim();
-  const sourcePeriod = String(formData.get("source_period") ?? "").trim();
+export async function copyPreviousMonthBudgets(input: {
+  workspaceId: string;
+  sourcePeriod: string;
+  targetPeriod: string;
+}): Promise<ActionState & { copiedCount?: number }> {
+  const { workspaceId, sourcePeriod, targetPeriod } = input;
 
   if (
     !workspaceId ||
     !/^\d{4}-\d{2}-01$/.test(targetPeriod) ||
     !/^\d{4}-\d{2}-01$/.test(sourcePeriod)
   ) {
-    return;
+    return { ok: false, error: "Periode anggaran tidak valid." };
   }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
-  const { data: prevBudgets } = await supabase
+  const { data: prevBudgets, error: fetchError } = await supabase
     .from("budgets")
     .select("category_id, amount")
     .eq("workspace_id", workspaceId)
     .eq("period", sourcePeriod);
 
-  if (!prevBudgets || prevBudgets.length === 0) return;
+  if (fetchError) {
+    return { ok: false, error: "Gagal memuat anggaran bulan lalu." };
+  }
+
+  if (!prevBudgets || prevBudgets.length === 0) {
+    return {
+      ok: false,
+      error: "Tidak ada anggaran di bulan sebelumnya untuk disalin.",
+    };
+  }
 
   const rows = prevBudgets.map((b) => ({
     workspace_id: workspaceId,
@@ -117,10 +139,15 @@ export async function copyPreviousMonthBudgets(
     amount: Number(b.amount),
   }));
 
-  await supabase.from("budgets").upsert(rows, {
+  const { error: upsertError } = await supabase.from("budgets").upsert(rows, {
     onConflict: "workspace_id,category_id,period",
   });
 
+  if (upsertError) {
+    return { ok: false, error: "Gagal menyalin anggaran bulan lalu." };
+  }
+
   revalidatePath("/budgets");
   revalidatePath("/dashboard");
+  return { ok: true, copiedCount: rows.length };
 }

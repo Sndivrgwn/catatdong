@@ -160,18 +160,26 @@ export async function updateTransaction(
   redirect("/transactions");
 }
 
-export async function deleteTransaction(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
+export async function deleteTransactionById(id: string): Promise<ActionState> {
+  if (!z.string().uuid().safeParse(id).success) {
+    return { ok: false, error: "ID transaksi tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return {
+      ok: false,
+      error: "Terlalu banyak permintaan. Coba sesaat lagi.",
+    };
+  }
 
   const { error } = await supabase.from("transactions").delete().eq("id", id);
 
@@ -180,7 +188,7 @@ export async function deleteTransaction(formData: FormData): Promise<void> {
       code: error.code,
       userId: user.id,
     });
-    return;
+    return { ok: false, error: "Gagal menghapus transaksi." };
   }
 
   revalidatePath("/transactions");
@@ -188,6 +196,13 @@ export async function deleteTransaction(formData: FormData): Promise<void> {
   revalidatePath("/accounts");
   revalidatePath("/budgets");
   revalidatePath("/reports");
+  return { ok: true };
+}
+
+export async function deleteTransaction(formData: FormData): Promise<void> {
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  await deleteTransactionById(id);
 }
 
 export async function bulkDeleteTransactions(

@@ -114,41 +114,72 @@ export async function addGoalContribution(
   return { ok: true };
 }
 
-export async function toggleGoalCompleted(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  const isCompleted = formData.get("is_completed") === "true";
-  if (!id) return;
+export async function toggleGoalCompleted(
+  id: string,
+  isCompleted: boolean
+): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID tujuan tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
-  await supabase
+  const { error } = await supabase
     .from("goals")
     .update({ is_completed: isCompleted })
     .eq("id", id);
 
+  if (error) {
+    console.error("[toggleGoalCompleted_error]", {
+      code: error.code,
+      userId: user.id,
+    });
+    return { ok: false, error: "Gagal memperbarui status tujuan." };
+  }
+
   revalidatePath("/goals");
+  return { ok: true };
 }
 
-export async function deleteGoal(formData: FormData): Promise<void> {
-  const id = String(formData.get("id") ?? "");
-  if (!id) return;
+export async function deleteGoal(id: string): Promise<ActionState> {
+  if (!id) {
+    return { ok: false, error: "ID tujuan tidak valid." };
+  }
 
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) return;
+  if (!user) {
+    return { ok: false, error: "Sesi tidak valid. Silakan login kembali." };
+  }
 
   const { success } = await ratelimitMutation.limit(user.id);
-  if (!success) return;
+  if (!success) {
+    return { ok: false, error: "Terlalu banyak permintaan. Coba sesaat lagi." };
+  }
 
-  await supabase.from("goals").delete().eq("id", id);
+  const { error } = await supabase.from("goals").delete().eq("id", id);
+
+  if (error) {
+    console.error("[deleteGoal_error]", {
+      code: error.code,
+      userId: user.id,
+    });
+    return { ok: false, error: "Gagal menghapus tujuan tabungan." };
+  }
+
   revalidatePath("/goals");
+  return { ok: true };
 }
