@@ -29,6 +29,19 @@ function isAuthRoute(pathname: string): boolean {
 }
 
 export async function updateSession(request: NextRequest) {
+  const { pathname, search, searchParams } = request.nextUrl;
+
+  // Fallback jika Supabase mengarahkan link verifikasi/OAuth ke root (Site URL) alih-alih /auth/callback
+  if (
+    pathname === "/" &&
+    (searchParams.has("code") ||
+      (searchParams.has("token_hash") && searchParams.has("type")))
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
@@ -61,8 +74,6 @@ export async function updateSession(request: NextRequest) {
   // sembari tetap me-refresh token otomatis saat mendekati kedaluwarsa.
   const { data } = await supabase.auth.getClaims();
   const isAuthenticated = Boolean(data?.claims?.sub);
-
-  const { pathname, search } = request.nextUrl;
 
   if (!isAuthenticated && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
