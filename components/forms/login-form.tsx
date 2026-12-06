@@ -9,6 +9,7 @@ import {
 } from "@/lib/actions/auth";
 
 const initialState: AuthActionState = {};
+const SHOW_GOOGLE_AUTH = false;
 
 export function LoginForm({
   nextPath,
@@ -100,23 +101,27 @@ export function LoginForm({
         </button>
       </form>
 
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t-2 border-[#121212]" />
-        </div>
-        <div className="relative flex justify-center text-xs font-extrabold uppercase">
-          <span className="bg-white px-2 text-[#525252]">atau</span>
-        </div>
-      </div>
+      {SHOW_GOOGLE_AUTH ? (
+        <>
+          <div className="relative">
+            <div className="absolute inset-0 flex items-center">
+              <span className="w-full border-t-2 border-[#121212]" />
+            </div>
+            <div className="relative flex justify-center text-xs font-extrabold uppercase">
+              <span className="bg-white px-2 text-[#525252]">atau</span>
+            </div>
+          </div>
 
-      <form action={loginWithGoogle}>
-        <button
-          type="submit"
-          className="neo-btn neo-btn-secondary w-full py-2.5 text-sm"
-        >
-          Lanjutkan dengan Google
-        </button>
-      </form>
+          <form action={loginWithGoogle}>
+            <button
+              type="submit"
+              className="neo-btn neo-btn-secondary w-full py-2.5 text-sm"
+            >
+              Lanjutkan dengan Google
+            </button>
+          </form>
+        </>
+      ) : null}
 
       <p className="text-center text-sm font-medium text-[#525252]">
         Belum punya akun?{" "}

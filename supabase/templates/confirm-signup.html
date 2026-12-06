@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Verifikasi Akun CatatDong</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#FAF9F6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#121212;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#FAF9F6;padding:32px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#FFFFFF;border:2px solid #121212;border-radius:10px;box-shadow:6px 6px 0px #121212;">
+            <!-- Header Brand -->
+            <tr>
+              <td style="padding:24px 28px 18px 28px;border-bottom:2px solid #121212;background-color:#FFDE59;border-top-left-radius:8px;border-top-right-radius:8px;">
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                  <tr>
+                    <td style="width:36px;height:36px;background-color:#FFFFFF;border:2px solid #121212;border-radius:6px;text-align:center;vertical-align:middle;font-size:18px;font-weight:900;color:#121212;box-shadow:2px 2px 0px #121212;">
+                      C
+                    </td>
+                    <td style="padding-left:12px;">
+                      <span style="font-size:20px;font-weight:800;letter-spacing:-0.02em;color:#121212;">CatatDong.</span>
+                      <div style="font-size:11px;font-weight:700;color:#121212;opacity:0.8;">Keuangan Pribadi &amp; Keluarga</div>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+
+            <!-- Body -->
+            <tr>
+              <td style="padding:28px;">
+                <div style="display:inline-block;background-color:#4ADE80;border:2px solid #121212;border-radius:999px;padding:4px 12px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.05em;color:#121212;margin-bottom:14px;">
+                  Verifikasi Email
+                </div>
+
+                <h1 style="margin:0 0 12px 0;font-size:24px;line-height:1.25;font-weight:800;color:#121212;">
+                  Satu langkah lagi untuk mulai mencatat!
+                </h1>
+
+                <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#525252;font-weight:500;">
+                  Terima kasih sudah mendaftar di <strong style="color:#121212;">CatatDong</strong>. Klik tombol di bawah untuk memverifikasi alamat email kamu dan langsung masuk ke ruang kerja pribadimu.
+                </p>
+
+                <!-- CTA Button -->
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 24px 0;">
+                  <tr>
+                    <td style="background-color:#FFDE59;border:2px solid #121212;border-radius:6px;box-shadow:4px 4px 0px #121212;">
+                      <a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email" target="_blank" style="display:inline-block;padding:13px 24px;font-size:14px;font-weight:800;color:#121212;text-decoration:none;">
+                        Verifikasi Akun Sekarang &rarr;
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <!-- Fallback URL -->
+                <div style="background-color:#FAF9F6;border:2px dashed #121212;border-radius:8px;padding:14px;">
+                  <p style="margin:0 0 6px 0;font-size:12px;font-weight:700;color:#121212;">
+                    Tombol tidak bisa diklik?
+                  </p>
+                  <p style="margin:0;font-size:11px;line-height:1.5;color:#525252;word-break:break-all;">
+                    Salin dan buka tautan ini di browser kamu:<br />
+                    <a href="{{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email" style="color:#121212;font-weight:600;text-decoration:underline;">
+                      {{ .SiteURL }}/auth/callback?token_hash={{ .TokenHash }}&type=email
+                    </a>
+                  </p>
+                </div>
+              </td>
+            </tr>
+
+            <!-- Footer -->
+            <tr>
+              <td style="padding:16px 28px 22px 28px;border-top:2px solid #121212;background-color:#FAF9F6;border-bottom-left-radius:8px;border-bottom-right-radius:8px;">
+                <p style="margin:0;font-size:12px;line-height:1.5;color:#525252;">
+                  Jika kamu tidak merasa mendaftar di CatatDong, kamu bisa mengabaikan email ini dengan aman.
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
