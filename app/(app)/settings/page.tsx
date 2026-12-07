@@ -1,6 +1,7 @@
 import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import { DeleteAccountForm } from "@/components/forms/delete-account-form";
+import { LogoutCard } from "@/components/forms/logout-card";
 import { MfaSettings } from "@/components/forms/mfa-settings";
 import { ProfileForm } from "@/components/forms/profile-form";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
@@ -30,6 +31,8 @@ async function SettingsContent() {
       />
 
       <MfaSettings />
+
+      <LogoutCard />
 
       <DeleteAccountForm />
     </div>
