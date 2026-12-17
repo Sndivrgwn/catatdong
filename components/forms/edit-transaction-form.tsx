@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
-import { updateTransaction } from "@/lib/actions/transactions";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
 
 type AccountOption = {
   id: string;
@@ -31,8 +32,6 @@ type InitialTransaction = {
   note: string | null;
 };
 
-const initialState: ActionState = {};
-
 export function EditTransactionForm({
   transaction,
   accounts,
@@ -44,34 +43,128 @@ export function EditTransactionForm({
   categories: CategoryOption[];
   locale?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    updateTransaction,
-    initialState
-  );
+  const router = useRouter();
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
+
   const [txType, setTxType] = useState<"expense" | "income" | "transfer">(
     transaction.type
   );
   const [accountId, setAccountId] = useState(transaction.account_id);
+  const [error, setError] = useState<string | null>(null);
 
   const selectedAccount = accounts.find((a) => a.id === accountId);
   const filteredCategories = categories.filter((c) => c.type === txType);
 
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const amount = Number(String(formData.get("amount") ?? "").trim());
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Nominal harus lebih dari 0.");
+      return;
+    }
+
+    if (!selectedAccount) {
+      setError("Akun asal wajib dipilih.");
+      return;
+    }
+
+    const rawToAccount = String(formData.get("to_account_id") ?? "").trim();
+    const rawCategory = String(formData.get("category_id") ?? "").trim();
+    const txDate = String(formData.get("transaction_date") ?? "").trim();
+    const payee = String(formData.get("payee") ?? "").trim() || null;
+    const note = String(formData.get("note") ?? "").trim() || null;
+
+    let toAccountName: string | null = null;
+    if (txType === "transfer") {
+      const targetAcc = accounts.find(
+        (a) => a.id === rawToAccount && a.id !== selectedAccount.id
+      );
+      if (!targetAcc) {
+        setError("Akun tujuan transfer harus dipilih dan berbeda dari akun asal.");
+        return;
+      }
+      if (targetAcc.currency !== selectedAccount.currency) {
+        setError("Transfer antar mata uang berbeda belum didukung.");
+        return;
+      }
+      toAccountName = targetAcc.name;
+    }
+
+    const selectedCat =
+      txType !== "transfer" && rawCategory
+        ? categories.find((c) => c.id === rawCategory) ?? null
+        : null;
+
+    enqueue({
+      kind: "transaction:update",
+      data: {
+        id: transaction.id,
+        workspace_id: transaction.workspace_id,
+        type: txType,
+        account_id: selectedAccount.id,
+        to_account_id: txType === "transfer" ? rawToAccount : null,
+        category_id: selectedCat?.id ?? null,
+        amount,
+        transaction_date: txDate,
+        payee,
+        note,
+        accountName: selectedAccount.name,
+        toAccountName,
+        categoryName: selectedCat?.name ?? null,
+        currency: selectedAccount.currency,
+      },
+      previous: {
+        type: transaction.type,
+        account_id: transaction.account_id,
+        to_account_id: transaction.to_account_id,
+        category_id: transaction.category_id,
+        amount: transaction.amount,
+        transaction_date: transaction.transaction_date,
+      },
+    });
+
+    toast({
+      message: "Perubahan transaksi disimpan",
+      variant: "success",
+      duration: 2400,
+    });
+    router.push("/transactions");
+  }
+
   return (
-    <form action={formAction} className="neo-card space-y-4 p-6">
+    <form onSubmit={handleSubmit} className="neo-card space-y-4 p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-extrabold">Edit Transaksi</h2>
         <div className="inline-flex gap-1.5">
           {(
             [
-              { value: "expense", label: "Pengeluaran", activeBg: "bg-[#FF6B6B]" },
-              { value: "income", label: "Pemasukan", activeBg: "bg-[#4ADE80]" },
-              { value: "transfer", label: "Transfer", activeBg: "bg-[#60A5FA]" },
+              {
+                value: "expense",
+                label: "Pengeluaran",
+                activeBg: "bg-[#FF6B6B]",
+              },
+              {
+                value: "income",
+                label: "Pemasukan",
+                activeBg: "bg-[#4ADE80]",
+              },
+              {
+                value: "transfer",
+                label: "Transfer",
+                activeBg: "bg-[#60A5FA]",
+              },
             ] as const
           ).map((tab) => (
             <button
               key={tab.value}
               type="button"
-              onClick={() => setTxType(tab.value)}
+              onClick={() => {
+                setTxType(tab.value);
+                setError(null);
+              }}
               className={`rounded-md border-2 border-[#121212] px-3 py-1 text-xs font-bold transition-all ${
                 txType === tab.value
                   ? `${tab.activeBg} shadow-[2px_2px_0px_0px_#121212]`
@@ -84,20 +177,12 @@ export function EditTransactionForm({
         </div>
       </div>
 
-      <input type="hidden" name="id" value={transaction.id} />
-      <input
-        type="hidden"
-        name="workspace_id"
-        value={transaction.workspace_id}
-      />
-      <input type="hidden" name="type" value={txType} />
-
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -248,10 +333,9 @@ export function EditTransactionForm({
       <div className="flex flex-wrap items-center gap-3 pt-2">
         <button
           type="submit"
-          disabled={isPending}
           className="neo-btn neo-btn-primary px-5 py-2.5 text-sm"
         >
-          {isPending ? "Menyimpan..." : "Simpan Perubahan"}
+          Simpan Perubahan
         </button>
         <Link
           href="/transactions"

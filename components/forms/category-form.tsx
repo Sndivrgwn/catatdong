@@ -1,35 +1,65 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
-import { createCategory } from "@/lib/actions/categories";
-import type { ActionState } from "@/lib/actions/accounts";
-
-const initialState: ActionState = {};
+import { useRef, useState } from "react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 
 export function CategoryForm({ workspaceId }: { workspaceId: string }) {
-  const [state, formAction, isPending] = useActionState(
-    createCategory,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const name = String(formData.get("name") ?? "").trim();
+    if (!name) {
+      setError("Nama kategori wajib diisi.");
+      return;
     }
-  }, [state]);
+
+    const type =
+      formData.get("type") === "income" ? ("income" as const) : ("expense" as const);
+    const color = String(formData.get("color") ?? "").trim() || "#FFDE59";
+
+    enqueue({
+      kind: "category:create",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        name,
+        type,
+        color,
+        is_archived: false,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    toast({
+      message: `Kategori "${name}" ditambahkan`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   return (
-    <form ref={formRef} action={formAction} className="neo-card space-y-4 p-5">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="neo-card space-y-4 p-5"
+    >
       <h2 className="text-base font-extrabold">Tambah Kategori Kustom</h2>
-      <input type="hidden" name="workspace_id" value={workspaceId} />
 
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -89,10 +119,9 @@ export function CategoryForm({ workspaceId }: { workspaceId: string }) {
 
       <button
         type="submit"
-        disabled={isPending}
         className="neo-btn neo-btn-primary px-5 py-2.5 text-sm"
       >
-        {isPending ? "Menyimpan..." : "Simpan Kategori"}
+        Simpan Kategori
       </button>
     </form>
   );

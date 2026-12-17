@@ -1,11 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
-import { createGoal } from "@/lib/actions/goals";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
-
-const initialState: ActionState = {};
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 
 export function GoalForm({
   workspaceId,
@@ -16,22 +15,58 @@ export function GoalForm({
   currency?: string;
   locale?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    createGoal,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const name = String(formData.get("name") ?? "").trim();
+    const rawTarget = String(formData.get("target_amount") ?? "").trim();
+    const targetAmount = Number(rawTarget);
+    const rawDate = String(formData.get("target_date") ?? "").trim() || null;
+
+    if (!name) {
+      setError("Nama tujuan tabungan wajib diisi.");
+      return;
     }
-  }, [state]);
+    if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
+      setError("Target nominal harus lebih dari 0.");
+      return;
+    }
+
+    enqueue({
+      kind: "goal:create",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        name,
+        target_amount: targetAmount,
+        target_date: rawDate,
+        is_completed: false,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    setResetKey((k) => k + 1);
+    toast({
+      message: `Tujuan "${name}" dibuat`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   return (
-    <form ref={formRef} action={formAction} className="neo-card space-y-4 p-5">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="neo-card space-y-4 p-5"
+    >
       <div>
         <h2 className="text-base font-extrabold">Buat Tujuan Tabungan Baru</h2>
         <p className="text-xs font-medium text-[#525252]">
@@ -39,14 +74,12 @@ export function GoalForm({
         </p>
       </div>
 
-      <input type="hidden" name="workspace_id" value={workspaceId} />
-
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -105,10 +138,9 @@ export function GoalForm({
 
       <button
         type="submit"
-        disabled={isPending}
         className="neo-btn neo-btn-primary w-full px-5 py-2.5 text-sm sm:w-auto"
       >
-        {isPending ? "Menyimpan..." : "Buat Tujuan Tabungan"}
+        Buat Tujuan Tabungan
       </button>
     </form>
   );

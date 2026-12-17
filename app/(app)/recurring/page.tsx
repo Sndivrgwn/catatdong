@@ -86,6 +86,8 @@ async function RecurringContent() {
 
     return {
       id: rule.id,
+      account_id: rule.account_id,
+      category_id: rule.category_id,
       type: rule.type as "income" | "expense",
       amount,
       note: rule.note,
@@ -119,6 +121,7 @@ async function RecurringContent() {
       </div>
 
       <RecurringSection
+        workspaceId={activeWorkspace.id}
         rules={ruleItems}
         defaultCurrency={defaultCurrency}
         locale={locale}

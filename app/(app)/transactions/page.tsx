@@ -153,6 +153,9 @@ async function TransactionsContent({ params }: { params: SearchParamsShape }) {
       transaction_date: tx.transaction_date,
       payee: tx.payee,
       note: tx.note,
+      account_id: tx.account_id,
+      to_account_id: tx.to_account_id,
+      category_id: tx.category_id,
       accountName: account?.name ?? "Akun",
       toAccountName: toAccount?.name ?? null,
       categoryName: category?.name ?? null,
@@ -289,7 +292,16 @@ async function TransactionsContent({ params }: { params: SearchParamsShape }) {
           </div>
         </form>
 
-        <TransactionList items={listItems} locale={locale} />
+        <TransactionList
+          items={listItems}
+          locale={locale}
+          filters={{
+            type: activeFilter,
+            accountId: accountFilter || undefined,
+            categoryId: categoryFilter || undefined,
+            query: rawQuery || undefined,
+          }}
+        />
 
         {hasMore && nextCursor ? (
           <div className="flex justify-center pt-2">

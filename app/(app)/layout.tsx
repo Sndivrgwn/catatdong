@@ -7,6 +7,7 @@ import {
   MobileBottomNav,
 } from "@/components/layout/app-navigation";
 import { ToastProvider } from "@/components/ui/toast-provider";
+import { OptimisticProvider } from "@/components/providers/optimistic-provider";
 import { getAppShellData } from "@/lib/queries/session";
 
 async function AppShell({ children }: { children: React.ReactNode }) {
@@ -14,7 +15,8 @@ async function AppShell({ children }: { children: React.ReactNode }) {
     await getAppShellData();
 
   return (
-    <div className="flex min-h-screen bg-[#FAF9F6] text-[#121212]">
+    <OptimisticProvider workspaceId={activeWorkspace?.id ?? null}>
+      <div className="flex min-h-screen bg-[#FAF9F6] text-[#121212]">
       <AppSidebar
         workspaceName={activeWorkspace?.name ?? "Workspace"}
         displayName={displayName}
@@ -94,7 +96,8 @@ async function AppShell({ children }: { children: React.ReactNode }) {
         categories={categories}
         locale={locale}
       />
-    </div>
+      </div>
+    </OptimisticProvider>
   );
 }
 

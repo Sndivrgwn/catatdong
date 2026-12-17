@@ -1,27 +1,25 @@
 "use client";
 
-import { useOptimistic, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  Loader2,
   Pause,
   Play,
   Repeat,
   Trash2,
   Zap,
 } from "lucide-react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { NeoBadge } from "@/components/ui/neo";
 import { useToast } from "@/components/ui/toast-provider";
-import {
-  deleteRecurringRule,
-  runRecurringRuleNow,
-  toggleRecurringActive,
-} from "@/lib/actions/recurring";
-import { formatCurrency } from "@/lib/money";
+import { formatCurrency, getTodayIsoDate } from "@/lib/money";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 
 export type RecurringRuleListItem = {
   id: string;
+  account_id: string;
+  category_id: string | null;
   type: "income" | "expense";
   amount: number;
   note: string | null;
@@ -44,38 +42,121 @@ const FREQ_LABELS: Record<string, string> = {
   yearly: "tahun",
 };
 
-type RecurringOptimisticAction =
-  | { type: "delete"; id: string }
-  | { type: "toggle"; id: string; is_active: boolean };
+function getDaysUntil(isoDate: string, todayIso: string): number {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const [ty, tm, td] = todayIso.split("-").map(Number);
+  const target = new Date(y, m - 1, d);
+  const today = new Date(ty, tm - 1, td);
+  return Math.round(
+    (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
+}
+
+function estimateMonthlyExpense(
+  amount: number,
+  frequency: string,
+  intervalCount: number
+): number {
+  const safeInterval = Math.max(1, intervalCount);
+  if (frequency === "daily") return (amount * 30) / safeInterval;
+  if (frequency === "weekly") return (amount * 4.33) / safeInterval;
+  if (frequency === "monthly") return amount / safeInterval;
+  if (frequency === "yearly") return amount / (12 * safeInterval);
+  return 0;
+}
+
+function advanceIsoDate(
+  isoDate: string,
+  frequency: string,
+  intervalCount: number
+): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  if (frequency === "daily") date.setDate(date.getDate() + intervalCount);
+  if (frequency === "weekly") date.setDate(date.getDate() + intervalCount * 7);
+  if (frequency === "monthly") date.setMonth(date.getMonth() + intervalCount);
+  if (frequency === "yearly")
+    date.setFullYear(date.getFullYear() + intervalCount);
+
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
 
 export function RecurringSection({
+  workspaceId,
   rules,
   defaultCurrency,
   locale,
   formSlot,
 }: {
+  workspaceId: string;
   rules: RecurringRuleListItem[];
   defaultCurrency: string;
   locale: string;
   formSlot: React.ReactNode;
 }) {
   const { toast } = useToast();
+  const { mutations, enqueue } = useOptimisticStore();
   const [confirmTarget, setConfirmTarget] =
     useState<RecurringRuleListItem | null>(null);
-  const [runningId, setRunningId] = useState<string | null>(null);
-  const [, startTransition] = useTransition();
 
-  const [optimisticRules, dispatchOptimistic] = useOptimistic(
-    rules,
-    (current, action: RecurringOptimisticAction) => {
-      if (action.type === "delete") {
-        return current.filter((r) => r.id !== action.id);
+  const optimisticRules = useMemo(() => {
+    const today = getTodayIsoDate();
+    const map = new Map<string, RecurringRuleListItem>(
+      rules.map((r) => [r.id, { ...r }])
+    );
+
+    for (const m of mutations) {
+      const p = m.payload;
+      if (p.kind === "recurring:create") {
+        if (!map.has(p.data.id)) {
+          map.set(p.data.id, {
+            id: p.data.id,
+            account_id: p.data.account_id,
+            category_id: p.data.category_id,
+            type: p.data.type,
+            amount: p.data.amount,
+            note: p.data.note,
+            frequency: p.data.frequency,
+            interval_count: p.data.interval_count,
+            end_date: p.data.end_date,
+            next_run_date: p.data.next_run_date,
+            is_active: p.data.is_active,
+            accountName: p.data.accountName,
+            categoryName: p.data.categoryName,
+            currency: p.data.currency,
+            daysUntil: getDaysUntil(p.data.next_run_date, today),
+            estMonthlyExpense: estimateMonthlyExpense(
+              p.data.amount,
+              p.data.frequency,
+              p.data.interval_count
+            ),
+          });
+        }
+      } else if (p.kind === "recurring:toggle_active") {
+        const existing = map.get(p.id);
+        if (existing) {
+          map.set(p.id, { ...existing, is_active: p.is_active });
+        }
+      } else if (p.kind === "recurring:delete") {
+        map.delete(p.id);
+      } else if (p.kind === "recurring:run_now") {
+        const existing = map.get(p.ruleId);
+        if (existing) {
+          map.set(p.ruleId, {
+            ...existing,
+            next_run_date: p.nextRunDate,
+            daysUntil: getDaysUntil(p.nextRunDate, today),
+            is_active: p.shouldDeactivate ? false : existing.is_active,
+          });
+        }
       }
-      return current.map((r) =>
-        r.id === action.id ? { ...r, is_active: action.is_active } : r
-      );
     }
-  );
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
+      return a.next_run_date.localeCompare(b.next_run_date);
+    });
+  }, [rules, mutations]);
 
   const activeCount = optimisticRules.filter((r) => r.is_active).length;
   const dueSoonCount = optimisticRules.filter(
@@ -95,45 +176,57 @@ export function RecurringSection({
 
   function handleToggleActive(rule: RecurringRuleListItem) {
     const nextActive = !rule.is_active;
-    startTransition(async () => {
-      dispatchOptimistic({
-        type: "toggle",
-        id: rule.id,
-        is_active: nextActive,
-      });
-      const res = await toggleRecurringActive(rule.id, nextActive);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal memperbarui status jadwal.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: nextActive
-          ? `Jadwal "${getRuleTitle(rule)}" diaktifkan`
-          : `Jadwal "${getRuleTitle(rule)}" dijeda`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "recurring:toggle_active",
+      id: rule.id,
+      is_active: nextActive,
+    });
+    toast({
+      message: nextActive
+        ? `Jadwal "${getRuleTitle(rule)}" diaktifkan`
+        : `Jadwal "${getRuleTitle(rule)}" dijeda`,
+      variant: "success",
+      duration: 2400,
     });
   }
 
   function handleRunNow(rule: RecurringRuleListItem) {
-    setRunningId(rule.id);
-    startTransition(async () => {
-      const res = await runRecurringRuleNow(rule.id);
-      setRunningId(null);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal mencatat transaksi dari jadwal.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: `Transaksi "${getRuleTitle(rule)}" berhasil dicatat`,
-        variant: "success",
-      });
+    const nextRunDate = advanceIsoDate(
+      rule.next_run_date,
+      rule.frequency,
+      rule.interval_count
+    );
+    const shouldDeactivate = Boolean(rule.end_date && nextRunDate > rule.end_date);
+    const transactionId = generateClientUuid();
+
+    enqueue({
+      kind: "recurring:run_now",
+      ruleId: rule.id,
+      transactionId,
+      nextRunDate,
+      shouldDeactivate,
+      transaction: {
+        id: transactionId,
+        workspace_id: workspaceId,
+        type: rule.type,
+        account_id: rule.account_id,
+        to_account_id: null,
+        category_id: rule.category_id,
+        amount: rule.amount,
+        transaction_date: rule.next_run_date,
+        payee: null,
+        note: rule.note,
+        accountName: rule.accountName,
+        toAccountName: null,
+        categoryName: rule.categoryName,
+        currency: rule.currency,
+      },
+    });
+
+    toast({
+      message: `Transaksi "${getRuleTitle(rule)}" tercatat`,
+      variant: "success",
+      duration: 2400,
     });
   }
 
@@ -142,20 +235,14 @@ export function RecurringSection({
     const target = confirmTarget;
     setConfirmTarget(null);
 
-    startTransition(async () => {
-      dispatchOptimistic({ type: "delete", id: target.id });
-      const res = await deleteRecurringRule(target.id);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal menghapus jadwal berulang.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: `Jadwal "${getRuleTitle(target)}" dihapus`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "recurring:delete",
+      id: target.id,
+    });
+    toast({
+      message: `Jadwal "${getRuleTitle(target)}" dihapus`,
+      variant: "success",
+      duration: 2400,
     });
   }
 
@@ -214,7 +301,6 @@ export function RecurringSection({
               const isOverdue = rule.is_active && rule.daysUntil <= 0;
               const isDueSoon =
                 rule.is_active && rule.daysUntil > 0 && rule.daysUntil <= 7;
-              const isRunning = runningId === rule.id;
 
               const freqText =
                 rule.interval_count === 1
@@ -292,19 +378,11 @@ export function RecurringSection({
                         {rule.is_active ? (
                           <button
                             type="button"
-                            disabled={isRunning}
                             onClick={() => handleRunNow(rule)}
-                            className="neo-btn neo-btn-primary px-3 py-1.5 text-xs disabled:opacity-60"
+                            className="neo-btn neo-btn-primary px-3 py-1.5 text-xs"
                           >
-                            {isRunning ? (
-                              <Loader2
-                                className="h-3.5 w-3.5 animate-spin"
-                                strokeWidth={2.5}
-                              />
-                            ) : (
-                              <Zap className="h-3.5 w-3.5" strokeWidth={2.5} />
-                            )}
-                            {isRunning ? "Mencatat..." : "Catat Sekarang"}
+                            <Zap className="h-3.5 w-3.5" strokeWidth={2.5} />
+                            Catat Sekarang
                           </button>
                         ) : null}
 

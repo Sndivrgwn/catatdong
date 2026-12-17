@@ -116,6 +116,7 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
       const pct = limit > 0 ? (spent / limit) * 100 : spent > 0 ? 100 : 0;
       return {
         id: b.id,
+        categoryId: b.category_id,
         categoryName: cat?.name ?? "Kategori",
         categoryColor: cat?.color ?? "#FB923C",
         limit,
@@ -167,6 +168,8 @@ async function BudgetsContent({ rawMonth }: { rawMonth?: string }) {
 
       <BudgetSection
         rows={budgetRows}
+        periodStart={periodStart}
+        periodEnd={periodEnd}
         monthLabel={monthLabel}
         currency={currency}
         locale={locale}

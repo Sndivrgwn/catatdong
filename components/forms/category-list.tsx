@@ -1,10 +1,10 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useMemo } from "react";
 import { Archive, RotateCcw } from "lucide-react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { NeoBadge } from "@/components/ui/neo";
 import { useToast } from "@/components/ui/toast-provider";
-import { toggleArchiveCategory } from "@/lib/actions/categories";
 
 export type CategoryListItem = {
   id: string;
@@ -20,15 +20,37 @@ export function CategoryList({
   categories: CategoryListItem[];
 }) {
   const { toast } = useToast();
-  const [, startTransition] = useTransition();
+  const { mutations, enqueue } = useOptimisticStore();
 
-  const [optimisticCategories, applyOptimisticArchive] = useOptimistic(
-    categories,
-    (current, update: { id: string; is_archived: boolean }) =>
-      current.map((cat) =>
-        cat.id === update.id ? { ...cat, is_archived: update.is_archived } : cat
-      )
-  );
+  const optimisticCategories = useMemo(() => {
+    const map = new Map<string, CategoryListItem>(
+      categories.map((c) => [c.id, c])
+    );
+
+    for (const m of mutations) {
+      const p = m.payload;
+      if (p.kind === "category:create") {
+        if (!map.has(p.data.id)) {
+          map.set(p.data.id, {
+            id: p.data.id,
+            name: p.data.name,
+            type: p.data.type,
+            color: p.data.color,
+            is_archived: p.data.is_archived,
+          });
+        }
+      } else if (p.kind === "category:toggle_archive") {
+        const existing = map.get(p.id);
+        if (existing) {
+          map.set(p.id, { ...existing, is_archived: p.is_archived });
+        }
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+  }, [categories, mutations]);
 
   const expenseActive = optimisticCategories.filter(
     (c) => c.type === "expense" && !c.is_archived
@@ -39,26 +61,17 @@ export function CategoryList({
   const archived = optimisticCategories.filter((c) => c.is_archived);
 
   function handleToggleArchive(cat: CategoryListItem, nextArchived: boolean) {
-    startTransition(async () => {
-      applyOptimisticArchive({ id: cat.id, is_archived: nextArchived });
-      const res = await toggleArchiveCategory(cat.id, nextArchived);
-      if (!res.ok) {
-        toast({
-          message:
-            res.error ??
-            (nextArchived
-              ? "Gagal mengarsipkan kategori."
-              : "Gagal memulihkan kategori."),
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: nextArchived
-          ? `Kategori "${cat.name}" diarsipkan`
-          : `Kategori "${cat.name}" dipulihkan`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "category:toggle_archive",
+      id: cat.id,
+      is_archived: nextArchived,
+    });
+    toast({
+      message: nextArchived
+        ? `Kategori "${cat.name}" diarsipkan`
+        : `Kategori "${cat.name}" dipulihkan`,
+      variant: "success",
+      duration: 2400,
     });
   }
 

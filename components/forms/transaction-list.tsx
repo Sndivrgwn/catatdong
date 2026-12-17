@@ -1,22 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useOptimistic, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  CloudUpload,
   Pencil,
   Trash2,
 } from "lucide-react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { QuickAddButton } from "@/components/ui/quick-add-button";
 import { useToast } from "@/components/ui/toast-provider";
-import {
-  bulkDeleteTransactions,
-  deleteTransactionById,
-} from "@/lib/actions/transactions";
 import { formatCurrency, getTodayIsoDate } from "@/lib/money";
+import { extractPendingTransactionChanges } from "@/lib/optimistic/merge";
 
 export type TransactionListItem = {
   id: string;
@@ -25,10 +24,20 @@ export type TransactionListItem = {
   transaction_date: string;
   payee: string | null;
   note: string | null;
+  account_id: string;
+  to_account_id: string | null;
+  category_id: string | null;
   accountName: string;
   toAccountName: string | null;
   categoryName: string | null;
   currency: string;
+};
+
+type TransactionFilters = {
+  type?: "all" | "income" | "expense" | "transfer";
+  accountId?: string;
+  categoryId?: string;
+  query?: string;
 };
 
 function formatDateHeader(isoDate: string, locale: string): string {
@@ -49,32 +58,119 @@ function formatDateHeader(isoDate: string, locale: string): string {
   }).format(new Date(y, m - 1, d));
 }
 
+function matchesFilters(
+  tx: TransactionListItem,
+  filters?: TransactionFilters
+): boolean {
+  if (!filters) return true;
+  if (filters.type && filters.type !== "all" && tx.type !== filters.type) {
+    return false;
+  }
+  if (
+    filters.accountId &&
+    tx.account_id !== filters.accountId &&
+    tx.to_account_id !== filters.accountId
+  ) {
+    return false;
+  }
+  if (filters.categoryId && tx.category_id !== filters.categoryId) {
+    return false;
+  }
+  if (filters.query) {
+    const q = filters.query.toLowerCase();
+    const hay = `${tx.payee ?? ""} ${tx.note ?? ""}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
+}
+
 export function TransactionList({
   items,
   locale = "id-ID",
+  filters,
 }: {
   items: TransactionListItem[];
   locale?: string;
+  filters?: TransactionFilters;
 }) {
   const { toast } = useToast();
+  const {
+    mutations,
+    enqueue,
+    registerDeferredCommit,
+    cancelDeferredCommit,
+  } = useOptimisticStore();
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
   const [pendingUndoIds, setPendingUndoIds] = useState<string[]>([]);
-  const [, startTransition] = useTransition();
 
-  const [optimisticItems, removeOptimisticIds] = useOptimistic(
-    items,
-    (currentItems, idsToRemove: string[]) => {
-      const removeSet = new Set(idsToRemove);
-      return currentItems.filter((item) => !removeSet.has(item.id));
-    }
-  );
-
-  const visibleItems = useMemo(() => {
-    if (pendingUndoIds.length === 0) return optimisticItems;
+  const { visibleItems, pendingIds } = useMemo(() => {
+    const { created, updated, deletedIds, pendingIds } =
+      extractPendingTransactionChanges(mutations);
     const hiddenSet = new Set(pendingUndoIds);
-    return optimisticItems.filter((item) => !hiddenSet.has(item.id));
-  }, [optimisticItems, pendingUndoIds]);
+
+    const serverMap = new Map<string, TransactionListItem>();
+    for (const item of items) {
+      if (deletedIds.has(item.id) || hiddenSet.has(item.id)) continue;
+      const patch = updated.get(item.id);
+      if (patch) {
+        serverMap.set(item.id, {
+          id: patch.id,
+          type: patch.type,
+          amount: patch.amount,
+          transaction_date: patch.transaction_date,
+          payee: patch.payee,
+          note: patch.note,
+          account_id: patch.account_id,
+          to_account_id: patch.to_account_id,
+          category_id: patch.category_id,
+          accountName: patch.accountName,
+          toAccountName: patch.toAccountName,
+          categoryName: patch.categoryName,
+          currency: patch.currency,
+        });
+      } else {
+        serverMap.set(item.id, item);
+      }
+    }
+
+    const optimisticNew: TransactionListItem[] = [];
+    for (const tx of created) {
+      if (
+        serverMap.has(tx.id) ||
+        deletedIds.has(tx.id) ||
+        hiddenSet.has(tx.id)
+      ) {
+        continue;
+      }
+      const mapped: TransactionListItem = {
+        id: tx.id,
+        type: tx.type,
+        amount: tx.amount,
+        transaction_date: tx.transaction_date,
+        payee: tx.payee,
+        note: tx.note,
+        account_id: tx.account_id,
+        to_account_id: tx.to_account_id,
+        category_id: tx.category_id,
+        accountName: tx.accountName,
+        toAccountName: tx.toAccountName,
+        categoryName: tx.categoryName,
+        currency: tx.currency,
+      };
+      if (matchesFilters(mapped, filters)) {
+        optimisticNew.push(mapped);
+      }
+    }
+
+    const merged = [
+      ...optimisticNew.reverse(),
+      ...Array.from(serverMap.values()),
+    ].sort((a, b) => b.transaction_date.localeCompare(a.transaction_date));
+
+    return { visibleItems: merged, pendingIds };
+  }, [items, mutations, pendingUndoIds, filters]);
 
   const allSelected =
     visibleItems.length > 0 && selectedIds.length === visibleItems.length;
@@ -125,10 +221,25 @@ export function TransactionList({
   }
 
   function handleSingleDelete(tx: TransactionListItem) {
+    const deferredKey = `tx-delete:${tx.id}`;
+    const deletePayload = {
+      kind: "transaction:delete" as const,
+      id: tx.id,
+      snapshot: {
+        type: tx.type,
+        account_id: tx.account_id,
+        to_account_id: tx.to_account_id,
+        category_id: tx.category_id,
+        amount: tx.amount,
+        transaction_date: tx.transaction_date,
+      },
+    };
+
     setPendingUndoIds((prev) =>
       prev.includes(tx.id) ? prev : [...prev, tx.id]
     );
     setSelectedIds((prev) => prev.filter((id) => id !== tx.id));
+    registerDeferredCommit(deferredKey, deletePayload);
 
     const label =
       tx.type === "transfer"
@@ -142,21 +253,14 @@ export function TransactionList({
       action: {
         label: "Urungkan",
         onClick: () => {
+          cancelDeferredCommit(deferredKey);
           setPendingUndoIds((prev) => prev.filter((id) => id !== tx.id));
         },
       },
       onCommit: () => {
-        startTransition(async () => {
-          removeOptimisticIds([tx.id]);
-          const res = await deleteTransactionById(tx.id);
-          setPendingUndoIds((prev) => prev.filter((id) => id !== tx.id));
-          if (!res.ok) {
-            toast({
-              message: res.error ?? "Gagal menghapus transaksi.",
-              variant: "error",
-            });
-          }
-        });
+        cancelDeferredCommit(deferredKey);
+        enqueue(deletePayload);
+        setPendingUndoIds((prev) => prev.filter((id) => id !== tx.id));
       },
     });
   }
@@ -168,20 +272,14 @@ export function TransactionList({
     setConfirmBulkOpen(false);
     setSelectedIds([]);
 
-    startTransition(async () => {
-      removeOptimisticIds(idsToDelete);
-      const res = await bulkDeleteTransactions(idsToDelete);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal menghapus transaksi terpilih.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: `${idsToDelete.length} transaksi dihapus`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "transaction:bulk_delete",
+      ids: idsToDelete,
+    });
+
+    toast({
+      message: `${idsToDelete.length} transaksi dihapus`,
+      variant: "success",
     });
   }
 
@@ -250,6 +348,7 @@ export function TransactionList({
             <ul className="divide-y-2 divide-[#121212]/15">
               {group.items.map((tx) => {
                 const checked = selectedIds.includes(tx.id);
+                const isSyncingRow = pendingIds.has(tx.id);
                 const iconBg =
                   tx.type === "income"
                     ? "bg-[#4ADE80]"
@@ -306,15 +405,29 @@ export function TransactionList({
                         </div>
 
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-[#121212]">
-                            {tx.type === "transfer"
-                              ? `${tx.accountName} → ${tx.toAccountName ?? "Akun"}`
-                              : tx.payee ||
-                                tx.categoryName ||
-                                (tx.type === "income"
-                                  ? "Pemasukan"
-                                  : "Pengeluaran")}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-bold text-[#121212]">
+                              {tx.type === "transfer"
+                                ? `${tx.accountName} → ${tx.toAccountName ?? "Akun"}`
+                                : tx.payee ||
+                                  tx.categoryName ||
+                                  (tx.type === "income"
+                                    ? "Pemasukan"
+                                    : "Pengeluaran")}
+                            </p>
+                            {isSyncingRow ? (
+                              <span
+                                title="Sedang disinkronkan ke server"
+                                className="inline-flex shrink-0 items-center gap-1 rounded border border-[#121212] bg-[#FFDE59] px-1.5 py-0.5 text-[10px] font-extrabold text-[#121212]"
+                              >
+                                <CloudUpload
+                                  className="h-2.5 w-2.5"
+                                  strokeWidth={2.5}
+                                />
+                                Sync
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="truncate text-xs font-medium text-[#525252]">
                             {tx.accountName}
                             {tx.categoryName ? ` · ${tx.categoryName}` : ""}

@@ -1,12 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
-import { addGoalContribution } from "@/lib/actions/goals";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
-import { getTodayIsoDate } from "@/lib/money";
-
-const initialState: ActionState = {};
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { formatCurrency, getTodayIsoDate } from "@/lib/money";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 
 export function GoalContributionForm({
   workspaceId,
@@ -19,38 +18,66 @@ export function GoalContributionForm({
   currency?: string;
   locale?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    addGoalContribution,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
+
   const [direction, setDirection] = useState<"deposit" | "withdraw">("deposit");
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const rawAmount = String(formData.get("amount") ?? "").trim();
+    const amount = Number(rawAmount);
+    const note = String(formData.get("note") ?? "").trim() || null;
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Nominal kontribusi harus lebih dari 0.");
+      return;
     }
-  }, [state]);
+
+    const signedAmount = direction === "withdraw" ? -amount : amount;
+
+    enqueue({
+      kind: "goal:add_contribution",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        goal_id: goalId,
+        direction,
+        amount,
+        signedAmount,
+        contributed_on: getTodayIsoDate(),
+        note,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    setResetKey((k) => k + 1);
+
+    toast({
+      message: `${direction === "deposit" ? "+" : "-"}${formatCurrency(amount, currency, locale)} dicatat`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   return (
     <form
       ref={formRef}
-      action={formAction}
+      onSubmit={handleSubmit}
       className="mt-4 space-y-3 border-t-2 border-[#121212]/15 pt-4"
     >
-      <input type="hidden" name="workspace_id" value={workspaceId} />
-      <input type="hidden" name="goal_id" value={goalId} />
-      <input type="hidden" name="direction" value={direction} />
-      <input type="hidden" name="contributed_on" value={getTodayIsoDate()} />
-
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-1.5 text-xs font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -98,10 +125,9 @@ export function GoalContributionForm({
 
         <button
           type="submit"
-          disabled={isPending}
           className="neo-btn neo-btn-primary shrink-0 px-4 py-2 text-xs"
         >
-          {isPending ? "..." : "Catat"}
+          Catat
         </button>
       </div>
     </form>

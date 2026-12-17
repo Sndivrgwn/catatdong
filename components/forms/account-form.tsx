@@ -1,10 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
-import { createAccount, type ActionState } from "@/lib/actions/accounts";
+import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
-
-const initialState: ActionState = {};
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { generateClientUuid } from "@/lib/optimistic/storage";
+import type { OptimisticAccountRecord } from "@/lib/optimistic/types";
 
 const ACCOUNT_TYPE_OPTIONS = [
   { value: "cash", label: "Tunai / Kas" },
@@ -22,33 +23,73 @@ export function AccountForm({
   workspaceId: string;
   defaultCurrency?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    createAccount,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
+
   const [currency, setCurrency] = useState(defaultCurrency);
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setCurrency(defaultCurrency);
-      setResetKey((k) => k + 1);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const name = String(formData.get("name") ?? "").trim();
+    if (!name) {
+      setError("Nama akun wajib diisi.");
+      return;
     }
-  }, [state, defaultCurrency]);
+
+    const type = String(
+      formData.get("type") ?? "bank"
+    ) as OptimisticAccountRecord["type"];
+    const rawBalance = String(formData.get("initial_balance") ?? "").trim();
+    const initialBalance = rawBalance === "" ? 0 : Number(rawBalance);
+    if (!Number.isFinite(initialBalance)) {
+      setError("Saldo awal harus berupa angka valid.");
+      return;
+    }
+
+    enqueue({
+      kind: "account:create",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        name,
+        type,
+        currency,
+        initial_balance: initialBalance,
+        is_archived: false,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    setCurrency(defaultCurrency);
+    setResetKey((k) => k + 1);
+
+    toast({
+      message: `Akun "${name}" ditambahkan`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   return (
-    <form ref={formRef} action={formAction} className="neo-card space-y-4 p-5">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="neo-card space-y-4 p-5"
+    >
       <h2 className="text-base font-extrabold">Tambah Akun / Dompet</h2>
-      <input type="hidden" name="workspace_id" value={workspaceId} />
 
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -132,10 +173,9 @@ export function AccountForm({
 
       <button
         type="submit"
-        disabled={isPending}
         className="neo-btn neo-btn-primary px-5 py-2.5 text-sm"
       >
-        {isPending ? "Menyimpan..." : "Simpan Akun"}
+        Simpan Akun
       </button>
     </form>
   );

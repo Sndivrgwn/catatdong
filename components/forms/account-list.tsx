@@ -1,11 +1,12 @@
 "use client";
 
-import { useOptimistic, useTransition } from "react";
+import { useMemo } from "react";
 import { Archive, RotateCcw, Wallet } from "lucide-react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { NeoBadge } from "@/components/ui/neo";
 import { useToast } from "@/components/ui/toast-provider";
-import { toggleArchiveAccount } from "@/lib/actions/accounts";
 import { formatCurrency } from "@/lib/money";
+import { computePendingAccountBalanceDeltas } from "@/lib/optimistic/merge";
 
 export type AccountListItem = {
   id: string;
@@ -34,40 +35,60 @@ export function AccountList({
   locale: string;
 }) {
   const { toast } = useToast();
-  const [, startTransition] = useTransition();
+  const { mutations, enqueue } = useOptimisticStore();
 
-  const [optimisticAccounts, applyOptimisticArchive] = useOptimistic(
-    accounts,
-    (current, update: { id: string; is_archived: boolean }) =>
-      current.map((acc) =>
-        acc.id === update.id ? { ...acc, is_archived: update.is_archived } : acc
-      )
-  );
+  const optimisticAccounts = useMemo(() => {
+    const balanceDeltas = computePendingAccountBalanceDeltas(mutations);
+    const map = new Map<string, AccountListItem>();
+
+    for (const acc of accounts) {
+      map.set(acc.id, {
+        ...acc,
+        balance: acc.balance + (balanceDeltas.get(acc.id) ?? 0),
+      });
+    }
+
+    for (const m of mutations) {
+      const p = m.payload;
+      if (p.kind === "account:create") {
+        if (!map.has(p.data.id)) {
+          map.set(p.data.id, {
+            id: p.data.id,
+            name: p.data.name,
+            type: p.data.type,
+            currency: p.data.currency,
+            initial_balance: p.data.initial_balance,
+            is_archived: p.data.is_archived,
+            balance:
+              p.data.initial_balance + (balanceDeltas.get(p.data.id) ?? 0),
+          });
+        }
+      } else if (p.kind === "account:toggle_archive") {
+        const existing = map.get(p.id);
+        if (existing) {
+          map.set(p.id, { ...existing, is_archived: p.is_archived });
+        }
+      }
+    }
+
+    return Array.from(map.values());
+  }, [accounts, mutations]);
 
   const activeAccounts = optimisticAccounts.filter((a) => !a.is_archived);
   const archivedAccounts = optimisticAccounts.filter((a) => a.is_archived);
 
   function handleToggleArchive(account: AccountListItem, nextArchived: boolean) {
-    startTransition(async () => {
-      applyOptimisticArchive({ id: account.id, is_archived: nextArchived });
-      const res = await toggleArchiveAccount(account.id, nextArchived);
-      if (!res.ok) {
-        toast({
-          message:
-            res.error ??
-            (nextArchived
-              ? "Gagal mengarsipkan akun."
-              : "Gagal memulihkan akun."),
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: nextArchived
-          ? `Akun "${account.name}" diarsipkan`
-          : `Akun "${account.name}" dipulihkan`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "account:toggle_archive",
+      id: account.id,
+      is_archived: nextArchived,
+    });
+    toast({
+      message: nextArchived
+        ? `Akun "${account.name}" diarsipkan`
+        : `Akun "${account.name}" dipulihkan`,
+      variant: "success",
+      duration: 2400,
     });
   }
 

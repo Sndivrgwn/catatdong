@@ -1,15 +1,18 @@
 "use client";
 
-import { useOptimistic, useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { AlertTriangle, Copy, Loader2, Trash2 } from "lucide-react";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { NeoBadge } from "@/components/ui/neo";
 import { useToast } from "@/components/ui/toast-provider";
-import { copyPreviousMonthBudgets, deleteBudget } from "@/lib/actions/budgets";
+import { copyPreviousMonthBudgets } from "@/lib/actions/budgets";
 import { formatCurrency } from "@/lib/money";
+import { computePendingExpenseDeltasByCategory } from "@/lib/optimistic/merge";
 
 export type BudgetListRow = {
   id: string;
+  categoryId: string;
   categoryName: string;
   categoryColor: string;
   limit: number;
@@ -70,28 +73,80 @@ export function CopyPreviousBudgetsButton({
 
 export function BudgetSection({
   rows,
+  periodStart,
+  periodEnd,
   monthLabel,
   currency,
   locale,
   formSlot,
 }: {
   rows: BudgetListRow[];
+  periodStart: string;
+  periodEnd: string;
   monthLabel: string;
   currency: string;
   locale: string;
   formSlot: React.ReactNode;
 }) {
   const { toast } = useToast();
+  const { mutations, enqueue } = useOptimisticStore();
   const [confirmTarget, setConfirmTarget] = useState<BudgetListRow | null>(
     null
   );
-  const [, startTransition] = useTransition();
 
-  const [optimisticRows, removeOptimisticRow] = useOptimistic(
-    rows,
-    (current, idToRemove: string) =>
-      current.filter((row) => row.id !== idToRemove)
-  );
+  const optimisticRows = useMemo(() => {
+    const expenseDeltas = computePendingExpenseDeltasByCategory(
+      mutations,
+      periodStart,
+      periodEnd
+    );
+
+    const byCategory = new Map<string, BudgetListRow>();
+    const deletedIds = new Set<string>();
+
+    for (const m of mutations) {
+      if (m.payload.kind === "budget:delete") {
+        deletedIds.add(m.payload.id);
+      }
+    }
+
+    for (const row of rows) {
+      if (deletedIds.has(row.id)) continue;
+      const spent = Math.max(0, row.spent + (expenseDeltas.get(row.categoryId) ?? 0));
+      const pct = row.limit > 0 ? (spent / row.limit) * 100 : spent > 0 ? 100 : 0;
+      byCategory.set(row.categoryId, {
+        ...row,
+        spent,
+        remaining: row.limit - spent,
+        pct,
+      });
+    }
+
+    for (const m of mutations) {
+      if (m.payload.kind === "budget:upsert") {
+        const d = m.payload.data;
+        if (d.period !== periodStart || deletedIds.has(d.id)) continue;
+        const existing = byCategory.get(d.category_id);
+        const spent = existing
+          ? existing.spent
+          : Math.max(0, expenseDeltas.get(d.category_id) ?? 0);
+        const limit = d.amount;
+        const pct = limit > 0 ? (spent / limit) * 100 : spent > 0 ? 100 : 0;
+        byCategory.set(d.category_id, {
+          id: existing?.id ?? d.id,
+          categoryId: d.category_id,
+          categoryName: existing?.categoryName ?? d.categoryName,
+          categoryColor: existing?.categoryColor ?? d.categoryColor,
+          limit,
+          spent,
+          remaining: limit - spent,
+          pct,
+        });
+      }
+    }
+
+    return Array.from(byCategory.values()).sort((a, b) => b.pct - a.pct);
+  }, [rows, mutations, periodStart, periodEnd]);
 
   const totalBudget = optimisticRows.reduce((sum, r) => sum + r.limit, 0);
   const totalSpent = optimisticRows.reduce((sum, r) => sum + r.spent, 0);
@@ -102,20 +157,14 @@ export function BudgetSection({
     const target = confirmTarget;
     setConfirmTarget(null);
 
-    startTransition(async () => {
-      removeOptimisticRow(target.id);
-      const res = await deleteBudget(target.id);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal menghapus anggaran.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: `Anggaran "${target.categoryName}" dihapus`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "budget:delete",
+      id: target.id,
+    });
+    toast({
+      message: `Anggaran "${target.categoryName}" dihapus`,
+      variant: "success",
+      duration: 2400,
     });
   }
 

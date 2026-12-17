@@ -1,16 +1,17 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
-import { upsertBudget } from "@/lib/actions/budgets";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { formatCurrency } from "@/lib/money";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 
 type ExpenseCategory = {
   id: string;
   name: string;
+  color?: string | null;
 };
-
-const initialState: ActionState = {};
 
 export function BudgetForm({
   workspaceId,
@@ -25,19 +26,58 @@ export function BudgetForm({
   currency?: string;
   locale?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    upsertBudget,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const categoryId = String(formData.get("category_id") ?? "").trim();
+    const periodYm = String(formData.get("period") ?? "").trim();
+    const rawAmount = String(formData.get("amount") ?? "").trim();
+    const amount = Number(rawAmount);
+
+    const cat = categories.find((c) => c.id === categoryId);
+    if (!cat) {
+      setError("Kategori wajib dipilih.");
+      return;
     }
-  }, [state]);
+    if (!/^\d{4}-\d{2}$/.test(periodYm)) {
+      setError("Periode bulan tidak valid.");
+      return;
+    }
+    if (!Number.isFinite(amount) || amount < 0) {
+      setError("Nominal anggaran tidak valid.");
+      return;
+    }
+
+    enqueue({
+      kind: "budget:upsert",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        category_id: cat.id,
+        categoryName: cat.name,
+        categoryColor: cat.color ?? "#FB923C",
+        period: `${periodYm}-01`,
+        amount,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    setResetKey((k) => k + 1);
+
+    toast({
+      message: `Anggaran "${cat.name}" (${formatCurrency(amount, currency, locale)}) disimpan`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   if (categories.length === 0) {
     return (
@@ -49,7 +89,11 @@ export function BudgetForm({
   }
 
   return (
-    <form ref={formRef} action={formAction} className="neo-card space-y-4 p-5">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="neo-card space-y-4 p-5"
+    >
       <div>
         <h2 className="text-base font-extrabold">Atur Anggaran Bulanan</h2>
         <p className="text-xs font-medium text-[#525252]">
@@ -58,14 +102,12 @@ export function BudgetForm({
         </p>
       </div>
 
-      <input type="hidden" name="workspace_id" value={workspaceId} />
-
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -130,10 +172,9 @@ export function BudgetForm({
 
       <button
         type="submit"
-        disabled={isPending}
         className="neo-btn neo-btn-primary px-5 py-2.5 text-sm"
       >
-        {isPending ? "Menyimpan..." : "Simpan Anggaran"}
+        Simpan Anggaran
       </button>
     </form>
   );

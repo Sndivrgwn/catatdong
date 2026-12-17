@@ -1,12 +1,12 @@
 "use client";
 
-import { useOptimistic, useState, useTransition } from "react";
+import { useMemo, useState } from "react";
 import { CheckCircle2, Target, Trash2 } from "lucide-react";
 import { GoalContributionForm } from "@/components/forms/goal-contribution-form";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { NeoBadge } from "@/components/ui/neo";
 import { useToast } from "@/components/ui/toast-provider";
-import { deleteGoal, toggleGoalCompleted } from "@/lib/actions/goals";
 import { formatCurrency } from "@/lib/money";
 
 export type GoalListItem = {
@@ -27,9 +27,17 @@ export type GoalListItem = {
   }>;
 };
 
-type GoalOptimisticAction =
-  | { type: "delete"; id: string }
-  | { type: "toggle"; id: string; is_completed: boolean };
+function getMonthsRemaining(targetDate: string | null): number | null {
+  if (!targetDate) return null;
+  const now = new Date();
+  const [y, m, d] = targetDate.split("-").map(Number);
+  const target = new Date(y, m - 1, d);
+  const diffDays = Math.ceil(
+    (target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  if (diffDays <= 0) return 0;
+  return Math.max(1, Math.ceil(diffDays / 30));
+}
 
 export function GoalSection({
   workspaceId,
@@ -45,20 +53,73 @@ export function GoalSection({
   formSlot: React.ReactNode;
 }) {
   const { toast } = useToast();
+  const { mutations, enqueue } = useOptimisticStore();
   const [confirmTarget, setConfirmTarget] = useState<GoalListItem | null>(null);
-  const [, startTransition] = useTransition();
 
-  const [optimisticGoals, dispatchOptimistic] = useOptimistic(
-    goals,
-    (current, action: GoalOptimisticAction) => {
-      if (action.type === "delete") {
-        return current.filter((g) => g.id !== action.id);
+  const optimisticGoals = useMemo(() => {
+    const map = new Map<string, GoalListItem>(
+      goals.map((g) => [g.id, { ...g, recent: [...g.recent] }])
+    );
+
+    for (const m of mutations) {
+      const p = m.payload;
+      if (p.kind === "goal:create") {
+        if (!map.has(p.data.id)) {
+          const target = p.data.target_amount;
+          const monthsLeft = getMonthsRemaining(p.data.target_date);
+          map.set(p.data.id, {
+            id: p.data.id,
+            name: p.data.name,
+            target_date: p.data.target_date,
+            is_completed: p.data.is_completed,
+            target,
+            saved: 0,
+            remaining: target,
+            pct: 0,
+            monthlyNeeded:
+              monthsLeft && monthsLeft > 0 ? Math.ceil(target / monthsLeft) : null,
+            recent: [],
+          });
+        }
+      } else if (p.kind === "goal:toggle_completed") {
+        const g = map.get(p.id);
+        if (g) {
+          map.set(p.id, { ...g, is_completed: p.is_completed });
+        }
+      } else if (p.kind === "goal:delete") {
+        map.delete(p.id);
+      } else if (p.kind === "goal:add_contribution") {
+        const g = map.get(p.data.goal_id);
+        if (g && !g.recent.some((r) => r.id === p.data.id)) {
+          const nextSaved = Math.max(0, g.saved + p.data.signedAmount);
+          const nextRemaining = Math.max(0, g.target - nextSaved);
+          const nextPct = g.target > 0 ? (nextSaved / g.target) * 100 : 0;
+          const monthsLeft = getMonthsRemaining(g.target_date);
+          map.set(g.id, {
+            ...g,
+            saved: nextSaved,
+            remaining: nextRemaining,
+            pct: nextPct,
+            monthlyNeeded:
+              monthsLeft && monthsLeft > 0 && nextRemaining > 0
+                ? Math.ceil(nextRemaining / monthsLeft)
+                : null,
+            recent: [
+              {
+                id: p.data.id,
+                amount: p.data.signedAmount,
+                contributed_on: p.data.contributed_on,
+                note: p.data.note,
+              },
+              ...g.recent,
+            ].slice(0, 3),
+          });
+        }
       }
-      return current.map((g) =>
-        g.id === action.id ? { ...g, is_completed: action.is_completed } : g
-      );
     }
-  );
+
+    return Array.from(map.values());
+  }, [goals, mutations]);
 
   const totalSaved = optimisticGoals.reduce((sum, g) => sum + g.saved, 0);
   const totalTarget = optimisticGoals.reduce((sum, g) => sum + g.target, 0);
@@ -68,26 +129,17 @@ export function GoalSection({
 
   function handleToggleCompleted(goal: GoalListItem) {
     const nextCompleted = !goal.is_completed;
-    startTransition(async () => {
-      dispatchOptimistic({
-        type: "toggle",
-        id: goal.id,
-        is_completed: nextCompleted,
-      });
-      const res = await toggleGoalCompleted(goal.id, nextCompleted);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal memperbarui status tujuan.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: nextCompleted
-          ? `"${goal.name}" ditandai tercapai`
-          : `"${goal.name}" ditandai belum selesai`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "goal:toggle_completed",
+      id: goal.id,
+      is_completed: nextCompleted,
+    });
+    toast({
+      message: nextCompleted
+        ? `"${goal.name}" ditandai tercapai`
+        : `"${goal.name}" ditandai belum selesai`,
+      variant: "success",
+      duration: 2400,
     });
   }
 
@@ -96,20 +148,14 @@ export function GoalSection({
     const target = confirmTarget;
     setConfirmTarget(null);
 
-    startTransition(async () => {
-      dispatchOptimistic({ type: "delete", id: target.id });
-      const res = await deleteGoal(target.id);
-      if (!res.ok) {
-        toast({
-          message: res.error ?? "Gagal menghapus tujuan tabungan.",
-          variant: "error",
-        });
-        return;
-      }
-      toast({
-        message: `Tujuan "${target.name}" dihapus`,
-        variant: "success",
-      });
+    enqueue({
+      kind: "goal:delete",
+      id: target.id,
+    });
+    toast({
+      message: `Tujuan "${target.name}" dihapus`,
+      variant: "success",
+      duration: 2400,
     });
   }
 

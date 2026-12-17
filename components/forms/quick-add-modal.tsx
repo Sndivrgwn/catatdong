@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import { createTransaction } from "@/lib/actions/transactions";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
+import { generateClientUuid } from "@/lib/optimistic/storage";
 import {
+  formatCurrency,
   formatNumericDisplay,
   getTodayIsoDate,
   sanitizeMoneyInput,
@@ -23,8 +25,6 @@ export type QuickAddCategory = {
   color: string | null;
 };
 
-const initialState: ActionState = {};
-
 export function openQuickAddModal() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("catatdong:open-quick-add"));
@@ -42,29 +42,71 @@ export function QuickAddModal({
   categories: QuickAddCategory[];
   locale?: string;
 }) {
+  const { enqueue, mutations } = useOptimisticStore();
+  const { toast } = useToast();
+
+  // Merge newly created optimistic accounts/categories so they're usable immediately
+  const liveAccounts = useMemo(() => {
+    const map = new Map(accounts.map((a) => [a.id, a]));
+    for (const m of mutations) {
+      if (m.payload.kind === "account:create" && !m.payload.data.is_archived) {
+        map.set(m.payload.data.id, {
+          id: m.payload.data.id,
+          name: m.payload.data.name,
+          currency: m.payload.data.currency,
+        });
+      } else if (m.payload.kind === "account:toggle_archive") {
+        if (m.payload.is_archived) map.delete(m.payload.id);
+      }
+    }
+    return Array.from(map.values());
+  }, [accounts, mutations]);
+
+  const liveCategories = useMemo(() => {
+    const map = new Map(categories.map((c) => [c.id, c]));
+    for (const m of mutations) {
+      if (m.payload.kind === "category:create" && !m.payload.data.is_archived) {
+        map.set(m.payload.data.id, {
+          id: m.payload.data.id,
+          name: m.payload.data.name,
+          type: m.payload.data.type,
+          color: m.payload.data.color,
+        });
+      } else if (m.payload.kind === "category:toggle_archive") {
+        if (m.payload.is_archived) map.delete(m.payload.id);
+      }
+    }
+    return Array.from(map.values());
+  }, [categories, mutations]);
+
   const [open, setOpen] = useState(false);
   const [txType, setTxType] = useState<"expense" | "income" | "transfer">(
     "expense"
   );
-  const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
-  const [toAccountId, setToAccountId] = useState(accounts[1]?.id ?? "");
+  const [accountId, setAccountId] = useState(liveAccounts[0]?.id ?? "");
+  const [toAccountId, setToAccountId] = useState(liveAccounts[1]?.id ?? "");
   const [categoryId, setCategoryId] = useState("");
   const [rawAmount, setRawAmount] = useState("");
+  const [txDate, setTxDate] = useState(getTodayIsoDate());
+  const [payee, setPayee] = useState("");
+  const [note, setNote] = useState("");
   const [showAllCats, setShowAllCats] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
-  const [state, formAction, isPending] = useActionState(
-    createTransaction,
-    initialState
-  );
   const amountInputRef = useRef<HTMLInputElement>(null);
-  const formRef = useRef<HTMLFormElement>(null);
 
-  const selectedAccount = accounts.find((a) => a.id === accountId) ?? accounts[0];
+  const effectiveAccountId =
+    liveAccounts.some((a) => a.id === accountId)
+      ? accountId
+      : liveAccounts[0]?.id ?? "";
+
+  const selectedAccount =
+    liveAccounts.find((a) => a.id === effectiveAccountId) ?? liveAccounts[0];
   const currency = selectedAccount?.currency ?? "IDR";
   const allowDecimals = currency !== "IDR";
 
-  const filteredCategories = categories.filter((c) => c.type === txType);
+  const filteredCategories = liveCategories.filter((c) => c.type === txType);
   const visibleCategories = showAllCats
     ? filteredCategories
     : filteredCategories.slice(0, 8);
@@ -72,12 +114,15 @@ export function QuickAddModal({
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get("quick") === "1") {
-      setOpen(true);
       url.searchParams.delete("quick");
       window.history.replaceState({}, "", url.pathname + url.search);
+      queueMicrotask(() => setOpen(true));
     }
 
-    const handleOpen = () => setOpen(true);
+    const handleOpen = () => {
+      setFormError(null);
+      setOpen(true);
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpen(false);
@@ -100,6 +145,7 @@ export function QuickAddModal({
           return;
         }
         e.preventDefault();
+        setFormError(null);
         setOpen(true);
       }
     };
@@ -114,19 +160,98 @@ export function QuickAddModal({
 
   useEffect(() => {
     if (open) {
-      const timer = setTimeout(() => amountInputRef.current?.focus(), 60);
+      const timer = setTimeout(() => amountInputRef.current?.focus(), 40);
       return () => clearTimeout(timer);
     }
   }, [open]);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setRawAmount("");
-      setCategoryId("");
-      setOpen(false);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!workspaceId) return;
+
+    const numericAmount = Number(rawAmount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      setFormError("Nominal harus lebih dari 0.");
+      amountInputRef.current?.focus();
+      return;
     }
-  }, [state]);
+
+    if (!effectiveAccountId || !selectedAccount) {
+      setFormError("Pilih akun/dompet terlebih dahulu.");
+      return;
+    }
+
+    let resolvedToAccountId: string | null = null;
+    let toAccountName: string | null = null;
+    if (txType === "transfer") {
+      const targetAcc = liveAccounts.find(
+        (a) => a.id === toAccountId && a.id !== effectiveAccountId
+      );
+      if (!targetAcc) {
+        setFormError("Pilih akun tujuan transfer yang berbeda dari akun asal.");
+        return;
+      }
+      if (targetAcc.currency !== selectedAccount.currency) {
+        setFormError("Transfer antar mata uang berbeda belum didukung.");
+        return;
+      }
+      resolvedToAccountId = targetAcc.id;
+      toAccountName = targetAcc.name;
+    }
+
+    const selectedCategory =
+      txType !== "transfer" && categoryId
+        ? liveCategories.find((c) => c.id === categoryId) ?? null
+        : null;
+
+    const cleanPayee = payee.trim() || null;
+    const cleanNote = note.trim() || null;
+    const finalDate = /^\d{4}-\d{2}-\d{2}$/.test(txDate)
+      ? txDate
+      : getTodayIsoDate();
+
+    // Enqueue synchronously into durable outbox -> UI updates in <1ms!
+    enqueue({
+      kind: "transaction:create",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        type: txType,
+        account_id: effectiveAccountId,
+        to_account_id: resolvedToAccountId,
+        category_id: selectedCategory?.id ?? null,
+        amount: numericAmount,
+        transaction_date: finalDate,
+        payee: cleanPayee,
+        note: cleanNote,
+        accountName: selectedAccount.name,
+        toAccountName,
+        categoryName: selectedCategory?.name ?? null,
+        categoryColor: selectedCategory?.color ?? null,
+        currency: selectedAccount.currency,
+      },
+    });
+
+    // Reset & close immediately
+    setFormError(null);
+    setRawAmount("");
+    setCategoryId("");
+    setPayee("");
+    setNote("");
+    setTxDate(getTodayIsoDate());
+    setOpen(false);
+
+    const label =
+      txType === "transfer"
+        ? `Transfer ${formatCurrency(numericAmount, currency, locale)}`
+        : `${txType === "income" ? "+" : "-"}${formatCurrency(numericAmount, currency, locale)}${selectedCategory ? ` · ${selectedCategory.name}` : ""}`;
+
+    toast({
+      message: `${label} tercatat`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   if (!open || !workspaceId) return null;
 
@@ -141,7 +266,6 @@ export function QuickAddModal({
       }}
     >
       <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-xl border-2 border-[#121212] bg-[#FAF9F6] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-[6px_6px_0px_0px_#121212] sm:rounded-lg sm:pb-5">
-        {/* Drag handle indicator untuk mobile bottom sheet */}
         <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-[#121212]/25 sm:hidden" />
 
         <div className="mb-4 flex items-center justify-between">
@@ -150,7 +274,11 @@ export function QuickAddModal({
               Catat Transaksi
             </h2>
             <p className="text-xs font-medium text-[#525252]">
-              Tekan <kbd className="rounded border border-[#121212] bg-white px-1 font-mono text-[10px]">N</kbd> kapan saja untuk membuka cepat
+              Tekan{" "}
+              <kbd className="rounded border border-[#121212] bg-white px-1 font-mono text-[10px]">
+                N
+              </kbd>{" "}
+              kapan saja · tersimpan instan & aman meski langsung keluar
             </p>
           </div>
           <button
@@ -163,29 +291,31 @@ export function QuickAddModal({
           </button>
         </div>
 
-        {accounts.length === 0 ? (
+        {liveAccounts.length === 0 ? (
           <p className="rounded-md border-2 border-[#121212] bg-[#FFDE59] p-4 text-sm font-bold">
             Tambahkan akun/dompet terlebih dahulu di menu Akun.
           </p>
         ) : (
-          <form ref={formRef} action={formAction} className="space-y-4">
-            <input type="hidden" name="workspace_id" value={workspaceId} />
-            <input type="hidden" name="type" value={txType} />
-            <input type="hidden" name="account_id" value={accountId || accounts[0].id} />
-            {txType === "transfer" ? (
-              <input type="hidden" name="to_account_id" value={toAccountId} />
-            ) : (
-              <input type="hidden" name="category_id" value={categoryId} />
-            )}
-            <input type="hidden" name="amount" value={rawAmount} />
-
+          <form onSubmit={handleSubmit} className="space-y-4">
             {/* Segmented Tabs */}
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { value: "expense", label: "Pengeluaran", activeBg: "bg-[#FF6B6B]" },
-                  { value: "income", label: "Pemasukan", activeBg: "bg-[#4ADE80]" },
-                  { value: "transfer", label: "Transfer", activeBg: "bg-[#60A5FA]" },
+                  {
+                    value: "expense",
+                    label: "Pengeluaran",
+                    activeBg: "bg-[#FF6B6B]",
+                  },
+                  {
+                    value: "income",
+                    label: "Pemasukan",
+                    activeBg: "bg-[#4ADE80]",
+                  },
+                  {
+                    value: "transfer",
+                    label: "Transfer",
+                    activeBg: "bg-[#60A5FA]",
+                  },
                 ] as const
               ).map((tab) => {
                 const active = txType === tab.value;
@@ -196,6 +326,7 @@ export function QuickAddModal({
                     onClick={() => {
                       setTxType(tab.value);
                       setCategoryId("");
+                      setFormError(null);
                     }}
                     className={`rounded-md border-2 border-[#121212] py-2 text-xs font-bold transition-all sm:text-sm ${
                       active
@@ -209,12 +340,12 @@ export function QuickAddModal({
               })}
             </div>
 
-            {state.error ? (
+            {formError ? (
               <div
                 role="alert"
                 className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-xs font-bold text-[#121212]"
               >
-                {state.error}
+                {formError}
               </div>
             ) : null}
 
@@ -238,11 +369,12 @@ export function QuickAddModal({
                   required
                   placeholder="0"
                   value={formatNumericDisplay(rawAmount, locale)}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setFormError(null);
                     setRawAmount(
                       sanitizeMoneyInput(e.target.value, allowDecimals)
-                    )
-                  }
+                    );
+                  }}
                   className="font-money w-full bg-transparent text-3xl font-bold text-[#121212] outline-none placeholder:text-zinc-300 sm:text-4xl"
                 />
               </div>
@@ -254,8 +386,8 @@ export function QuickAddModal({
                 {txType === "transfer" ? "Dari Akun" : "Akun / Dompet"}
               </p>
               <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
-                {accounts.map((acc) => {
-                  const selected = (accountId || accounts[0].id) === acc.id;
+                {liveAccounts.map((acc) => {
+                  const selected = effectiveAccountId === acc.id;
                   return (
                     <button
                       key={acc.id}
@@ -281,8 +413,8 @@ export function QuickAddModal({
                   Ke Akun Tujuan
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {accounts
-                    .filter((a) => a.id !== (accountId || accounts[0].id))
+                  {liveAccounts
+                    .filter((a) => a.id !== effectiveAccountId)
                     .map((acc) => {
                       const selected = toAccountId === acc.id;
                       return (
@@ -325,9 +457,7 @@ export function QuickAddModal({
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() =>
-                          setCategoryId(selected ? "" : cat.id)
-                        }
+                        onClick={() => setCategoryId(selected ? "" : cat.id)}
                         className={`flex items-center gap-2 truncate rounded-md border-2 border-[#121212] px-2.5 py-2 text-left text-xs font-bold transition-all ${
                           selected
                             ? "bg-[#FFDE59] shadow-[2px_2px_0px_0px_#121212]"
@@ -371,23 +501,25 @@ export function QuickAddModal({
                 }`}
               >
                 <input
-                  name="transaction_date"
                   type="date"
                   required
-                  defaultValue={getTodayIsoDate()}
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
                   className="neo-input text-xs"
                 />
                 <input
-                  name="payee"
                   type="text"
                   maxLength={100}
+                  value={payee}
+                  onChange={(e) => setPayee(e.target.value)}
                   placeholder="Toko / Penerima"
                   className="neo-input text-xs"
                 />
                 <input
-                  name="note"
                   type="text"
                   maxLength={500}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
                   placeholder="Catatan singkat"
                   className="neo-input text-xs"
                 />
@@ -397,10 +529,9 @@ export function QuickAddModal({
             <div className="sticky bottom-0 -mx-5 border-t-2 border-[#121212]/15 bg-[#FAF9F6] px-5 pt-3">
               <button
                 type="submit"
-                disabled={isPending}
                 className="neo-btn neo-btn-primary h-12 w-full text-sm uppercase tracking-wide"
               >
-                {isPending ? "MENYIMPAN..." : "SIMPAN TRANSAKSI"}
+                SIMPAN TRANSAKSI
               </button>
             </div>
           </form>

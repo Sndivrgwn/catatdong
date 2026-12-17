@@ -1,10 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
-import { createRecurringRule } from "@/lib/actions/recurring";
-import type { ActionState } from "@/lib/actions/accounts";
+import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
+import { useOptimisticStore } from "@/components/providers/optimistic-provider";
+import { useToast } from "@/components/ui/toast-provider";
 import { getTodayIsoDate } from "@/lib/money";
+import { generateClientUuid } from "@/lib/optimistic/storage";
+import type { OptimisticRecurringRecord } from "@/lib/optimistic/types";
 
 type AccountOption = {
   id: string;
@@ -18,8 +20,6 @@ type CategoryOption = {
   type: "income" | "expense";
 };
 
-const initialState: ActionState = {};
-
 export function RecurringForm({
   workspaceId,
   accounts,
@@ -31,24 +31,84 @@ export function RecurringForm({
   categories: CategoryOption[];
   locale?: string;
 }) {
-  const [state, formAction, isPending] = useActionState(
-    createRecurringRule,
-    initialState
-  );
+  const { enqueue } = useOptimisticStore();
+  const { toast } = useToast();
+
   const [txType, setTxType] = useState<"expense" | "income">("expense");
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
   const [resetKey, setResetKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
 
-  const selectedAccount = accounts.find((a) => a.id === accountId);
+  const selectedAccount = accounts.find((a) => a.id === accountId) ?? accounts[0];
   const filteredCategories = categories.filter((c) => c.type === txType);
 
-  useEffect(() => {
-    if (state.ok) {
-      formRef.current?.reset();
-      setResetKey((k) => k + 1);
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const amount = Number(String(formData.get("amount") ?? "").trim());
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Nominal harus lebih dari 0.");
+      return;
     }
-  }, [state]);
+    if (!selectedAccount) {
+      setError("Akun wajib dipilih.");
+      return;
+    }
+
+    const rawCategory = String(formData.get("category_id") ?? "").trim();
+    const selectedCat = rawCategory
+      ? categories.find((c) => c.id === rawCategory) ?? null
+      : null;
+    const frequency = String(
+      formData.get("frequency") ?? "monthly"
+    ) as OptimisticRecurringRecord["frequency"];
+    const intervalCount = Math.max(
+      1,
+      Math.min(365, Math.floor(Number(formData.get("interval_count") || 1)))
+    );
+    const startDate =
+      String(formData.get("start_date") ?? "").trim() || getTodayIsoDate();
+    const endDate = String(formData.get("end_date") ?? "").trim() || null;
+    const note = String(formData.get("note") ?? "").trim() || null;
+
+    if (endDate && endDate < startDate) {
+      setError("Tanggal berakhir tidak boleh sebelum tanggal mulai.");
+      return;
+    }
+
+    enqueue({
+      kind: "recurring:create",
+      data: {
+        id: generateClientUuid(),
+        workspace_id: workspaceId,
+        account_id: selectedAccount.id,
+        category_id: selectedCat?.id ?? null,
+        type: txType,
+        amount,
+        note,
+        frequency,
+        interval_count: intervalCount,
+        start_date: startDate,
+        end_date: endDate,
+        next_run_date: startDate,
+        is_active: true,
+        accountName: selectedAccount.name,
+        categoryName: selectedCat?.name ?? null,
+        currency: selectedAccount.currency,
+      },
+    });
+
+    setError(null);
+    formRef.current?.reset();
+    setResetKey((k) => k + 1);
+    toast({
+      message: `Jadwal "${note || selectedCat?.name || "Berulang"}" disimpan`,
+      variant: "success",
+      duration: 2400,
+    });
+  }
 
   if (accounts.length === 0) {
     return (
@@ -60,7 +120,11 @@ export function RecurringForm({
   }
 
   return (
-    <form ref={formRef} action={formAction} className="neo-card space-y-4 p-5">
+    <form
+      ref={formRef}
+      onSubmit={handleSubmit}
+      className="neo-card space-y-4 p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-base font-extrabold">
@@ -98,15 +162,12 @@ export function RecurringForm({
         </div>
       </div>
 
-      <input type="hidden" name="workspace_id" value={workspaceId} />
-      <input type="hidden" name="type" value={txType} />
-
-      {state.error ? (
+      {error ? (
         <div
           role="alert"
           className="rounded-md border-2 border-[#121212] bg-[#FF6B6B] px-3 py-2 text-sm font-bold text-[#121212]"
         >
-          {state.error}
+          {error}
         </div>
       ) : null}
 
@@ -265,10 +326,9 @@ export function RecurringForm({
 
       <button
         type="submit"
-        disabled={isPending}
         className="neo-btn neo-btn-primary w-full px-5 py-2.5 text-sm sm:w-auto"
       >
-        {isPending ? "Menyimpan..." : "Simpan Jadwal Berulang"}
+        Simpan Jadwal Berulang
       </button>
     </form>
   );
