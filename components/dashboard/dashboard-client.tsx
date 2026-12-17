@@ -8,6 +8,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CloudUpload,
+  ReceiptText,
 } from "lucide-react";
 import {
   MonthlyTrendChart,
@@ -16,8 +17,9 @@ import {
 import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { InfographicExportButton } from "@/components/reports/infographic-export-modal";
 import { QuickAddButton } from "@/components/ui/quick-add-button";
+import { getDaysUntil } from "@/lib/bills";
 import type { InfographicStatsData } from "@/lib/infographic-renderer";
-import { formatCurrency } from "@/lib/money";
+import { formatCurrency, getTodayIsoDate } from "@/lib/money";
 import {
   computePendingAccountBalanceDeltas,
   extractPendingTransactionChanges,
@@ -49,6 +51,13 @@ export type DashboardTopCategory = {
   total: number;
 };
 
+export type DashboardUnpaidBill = {
+  id: string;
+  title: string;
+  amount: number;
+  due_date: string;
+};
+
 export function DashboardClient({
   displayName,
   workspaceName,
@@ -61,6 +70,7 @@ export function DashboardClient({
   initialBuckets,
   initialTopCategories,
   initialRecentTx,
+  initialUnpaidBills = [],
 }: {
   displayName: string;
   workspaceName: string;
@@ -78,6 +88,7 @@ export function DashboardClient({
   initialBuckets: MonthlyTrendPoint[];
   initialTopCategories: DashboardTopCategory[];
   initialRecentTx: DashboardRecentTx[];
+  initialUnpaidBills?: DashboardUnpaidBill[];
 }) {
   const { mutations } = useOptimisticStore();
 
@@ -334,6 +345,55 @@ export function DashboardClient({
     };
   }, [workspaceName, currentMonthKey, locale, summary, buckets, topCategories]);
 
+  const billsSummary = useMemo(() => {
+    const today = getTodayIsoDate();
+    const map = new Map<string, DashboardUnpaidBill>(
+      initialUnpaidBills.map((b) => [b.id, { ...b }])
+    );
+
+    for (const m of mutations) {
+      const p = m.payload;
+      if (p.kind === "transaction:create" && p.bills?.length) {
+        for (const b of p.bills) {
+          if (!map.has(b.id)) {
+            map.set(b.id, {
+              id: b.id,
+              title: b.title,
+              amount: b.amount,
+              due_date: b.due_date,
+            });
+          }
+        }
+      } else if (p.kind === "bill:create") {
+        if (!map.has(p.data.id)) {
+          map.set(p.data.id, {
+            id: p.data.id,
+            title: p.data.title,
+            amount: p.data.amount,
+            due_date: p.data.due_date,
+          });
+        }
+      } else if (p.kind === "bill:pay") {
+        map.delete(p.billId);
+      } else if (p.kind === "bill:pay_bulk") {
+        for (const id of p.billIds) map.delete(id);
+      } else if (p.kind === "bill:delete") {
+        map.delete(p.id);
+      }
+    }
+
+    const list = Array.from(map.values()).sort((a, b) =>
+      a.due_date.localeCompare(b.due_date)
+    );
+    const total = list.reduce((sum, b) => sum + b.amount, 0);
+    const overdueCount = list.filter(
+      (b) => getDaysUntil(b.due_date, today) < 0
+    ).length;
+    const nearest = list[0] ?? null;
+
+    return { count: list.length, total, overdueCount, nearest };
+  }, [initialUnpaidBills, mutations]);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -355,6 +415,41 @@ export function DashboardClient({
           <QuickAddButton label="Catat Transaksi" />
         </div>
       </div>
+
+      {/* Ringkasan Tagihan Belum Lunas */}
+      {billsSummary.count > 0 ? (
+        <Link
+          href="/bills"
+          className={`neo-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 transition-transform hover:-translate-y-0.5 ${
+            billsSummary.overdueCount > 0 ? "bg-[#FF6B6B]" : "bg-[#FFDE59]/60"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border-2 border-[#121212] bg-white">
+              <ReceiptText className="h-5 w-5" strokeWidth={2.5} />
+            </span>
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#121212]">
+                Tagihan Belum Lunas ({billsSummary.count})
+                {billsSummary.overdueCount > 0
+                  ? ` · ${billsSummary.overdueCount} Terlambat!`
+                  : ""}
+              </p>
+              <p className="text-xs font-bold text-[#121212]/80">
+                {billsSummary.nearest
+                  ? `Terdekat: ${billsSummary.nearest.title} (${billsSummary.nearest.due_date})`
+                  : "Klik untuk kelola dan lunasi tagihan"}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="font-money text-lg font-extrabold text-[#121212]">
+              {formatCurrency(billsSummary.total, defaultCurrency, locale)}
+            </span>
+            <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
+          </div>
+        </Link>
+      ) : null}
 
       {/* Bento Row 1: Total Saldo Bersih + Pemasukan + Pengeluaran */}
       <section className="grid gap-4 lg:grid-cols-12">

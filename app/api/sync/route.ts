@@ -5,6 +5,11 @@ import type { OutboxMutation, SyncResultItem } from "@/lib/optimistic/types";
 import { ratelimitMutation } from "@/lib/security/ratelimit";
 import { createClient } from "@/lib/supabase/server";
 import { accountSchema } from "@/lib/validators/account";
+import {
+  billSchema,
+  payBillSchema,
+  payBulkBillsSchema,
+} from "@/lib/validators/bill";
 import { budgetSchema } from "@/lib/validators/budget";
 import { categorySchema } from "@/lib/validators/category";
 import { goalContributionSchema, goalSchema } from "@/lib/validators/goal";
@@ -131,6 +136,45 @@ export async function POST(request: Request) {
             break;
           }
 
+          if (Array.isArray(payload.bills) && payload.bills.length > 0) {
+            const billRows = [];
+            for (const b of payload.bills.slice(0, 36)) {
+              const billIdCheck = uuidSchema.safeParse(b.id);
+              const parsedBill = billSchema.safeParse({
+                workspace_id: parsed.data.workspace_id,
+                account_id: b.account_id ?? parsed.data.account_id,
+                transaction_id: idCheck.data,
+                category_id: b.category_id ?? parsed.data.category_id ?? null,
+                title: b.title,
+                amount: b.amount,
+                due_date: b.due_date,
+                installment_number: b.installment_number,
+                installment_total: b.installment_total,
+                note: b.note ?? null,
+              });
+              if (billIdCheck.success && parsedBill.success) {
+                billRows.push({
+                  id: billIdCheck.data,
+                  ...parsedBill.data,
+                  created_by: user.id,
+                  status: "unpaid" as const,
+                });
+              }
+            }
+            if (billRows.length > 0) {
+              const { error: billsErr } = await supabase
+                .from("bills")
+                .upsert(billRows, { onConflict: "id", ignoreDuplicates: true });
+              if (billsErr) {
+                console.error("[sync_transaction_bills_error]", {
+                  code: billsErr.code,
+                  userId: user.id,
+                });
+              }
+              pathsToRevalidate.add("/bills");
+            }
+          }
+
           pathsToRevalidate.add("/transactions");
           pathsToRevalidate.add("/dashboard");
           pathsToRevalidate.add("/accounts");
@@ -225,6 +269,7 @@ export async function POST(request: Request) {
           pathsToRevalidate.add("/accounts");
           pathsToRevalidate.add("/budgets");
           pathsToRevalidate.add("/reports");
+          pathsToRevalidate.add("/bills");
           results.push({ mutationId, ok: true });
           break;
         }
@@ -260,6 +305,7 @@ export async function POST(request: Request) {
           pathsToRevalidate.add("/accounts");
           pathsToRevalidate.add("/budgets");
           pathsToRevalidate.add("/reports");
+          pathsToRevalidate.add("/bills");
           results.push({ mutationId, ok: true });
           break;
         }
@@ -845,6 +891,299 @@ export async function POST(request: Request) {
           pathsToRevalidate.add("/accounts");
           pathsToRevalidate.add("/budgets");
           pathsToRevalidate.add("/reports");
+          results.push({ mutationId, ok: true });
+          break;
+        }
+
+        case "bill:create": {
+          const idCheck = uuidSchema.safeParse(payload.data.id);
+          const parsed = billSchema.safeParse(payload.data);
+          if (!idCheck.success || !parsed.success) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error: parsed.success
+                ? "ID tagihan tidak valid."
+                : parsed.error.issues[0]?.message ?? "Data tagihan tidak valid.",
+            });
+            break;
+          }
+
+          const { error } = await supabase.from("bills").insert({
+            id: idCheck.data,
+            ...parsed.data,
+            created_by: user.id,
+            status: "unpaid",
+          });
+
+          if (error) {
+            if (error.code === "23505") {
+              results.push({ mutationId, ok: true });
+              break;
+            }
+            results.push({
+              mutationId,
+              ok: false,
+              error: "Gagal menambahkan tagihan.",
+            });
+            break;
+          }
+
+          pathsToRevalidate.add("/bills");
+          pathsToRevalidate.add("/dashboard");
+          results.push({ mutationId, ok: true });
+          break;
+        }
+
+        case "bill:pay": {
+          const parsed = payBillSchema.safeParse({
+            bill_id: payload.billId,
+            funding_account_id: payload.fundingAccountId,
+            paid_date: payload.paidDate,
+            transaction_id: payload.transaction.id,
+          });
+          if (!parsed.success) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error:
+                parsed.error.issues[0]?.message ??
+                "Data pembayaran tagihan tidak valid.",
+            });
+            break;
+          }
+
+          const { data: bill } = await supabase
+            .from("bills")
+            .select(
+              "id, workspace_id, account_id, category_id, title, amount, status, installment_number, installment_total, note"
+            )
+            .eq("id", parsed.data.bill_id)
+            .single();
+
+          if (!bill) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error: "Tagihan tidak ditemukan.",
+            });
+            break;
+          }
+
+          if (bill.status === "paid") {
+            results.push({ mutationId, ok: true });
+            break;
+          }
+
+          const isCreditBill = Boolean(bill.account_id);
+          if (isCreditBill && bill.account_id === parsed.data.funding_account_id) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error: "Akun sumber pembayaran tidak boleh sama dengan akun tagihan.",
+            });
+            break;
+          }
+
+          const installmentSuffix =
+            bill.installment_total > 1
+              ? ` (Cicilan ${bill.installment_number}/${bill.installment_total})`
+              : "";
+          const txNote = `Bayar tagihan: ${bill.title}${installmentSuffix}`;
+
+          const { error: txErr } = await supabase.from("transactions").insert({
+            id: parsed.data.transaction_id,
+            workspace_id: bill.workspace_id,
+            created_by: user.id,
+            type: isCreditBill ? "transfer" : "expense",
+            account_id: parsed.data.funding_account_id,
+            to_account_id: isCreditBill ? bill.account_id : null,
+            category_id: isCreditBill ? null : bill.category_id,
+            amount: Number(bill.amount),
+            transaction_date: parsed.data.paid_date,
+            payee: isCreditBill ? null : bill.title,
+            note: txNote,
+          });
+
+          if (txErr && txErr.code !== "23505") {
+            const isCrossCurrency = txErr.message?.includes("Cross-currency");
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: Boolean(isCrossCurrency),
+              error: isCrossCurrency
+                ? "Mata uang akun sumber dan akun tagihan harus sama."
+                : "Gagal mencatat transaksi pembayaran tagihan.",
+            });
+            break;
+          }
+
+          const { error: updateErr } = await supabase
+            .from("bills")
+            .update({
+              status: "paid",
+              paid_at: new Date().toISOString(),
+              paid_transaction_id: parsed.data.transaction_id,
+            })
+            .eq("id", bill.id);
+
+          if (updateErr) {
+            results.push({
+              mutationId,
+              ok: false,
+              error: "Transaksi tercatat, tetapi gagal memperbarui status tagihan.",
+            });
+            break;
+          }
+
+          pathsToRevalidate.add("/bills");
+          pathsToRevalidate.add("/transactions");
+          pathsToRevalidate.add("/dashboard");
+          pathsToRevalidate.add("/accounts");
+          pathsToRevalidate.add("/budgets");
+          pathsToRevalidate.add("/reports");
+          results.push({ mutationId, ok: true });
+          break;
+        }
+
+        case "bill:pay_bulk": {
+          const parsed = payBulkBillsSchema.safeParse({
+            bill_ids: payload.billIds,
+            funding_account_id: payload.fundingAccountId,
+            target_account_id: payload.targetAccountId,
+            paid_date: payload.paidDate,
+            transaction_id: payload.transaction.id,
+          });
+          if (!parsed.success) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error:
+                parsed.error.issues[0]?.message ??
+                "Data pembayaran massal tidak valid.",
+            });
+            break;
+          }
+
+          if (parsed.data.funding_account_id === parsed.data.target_account_id) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error: "Akun sumber pembayaran tidak boleh sama dengan akun tagihan.",
+            });
+            break;
+          }
+
+          const { data: targetBills } = await supabase
+            .from("bills")
+            .select("id, workspace_id, account_id, amount, status")
+            .in("id", parsed.data.bill_ids)
+            .eq("account_id", parsed.data.target_account_id)
+            .eq("status", "unpaid");
+
+          if (!targetBills || targetBills.length === 0) {
+            results.push({ mutationId, ok: true });
+            break;
+          }
+
+          const totalAmount = targetBills.reduce(
+            (sum, b) => sum + Number(b.amount),
+            0
+          );
+          const workspaceId = targetBills[0].workspace_id;
+
+          const { error: txErr } = await supabase.from("transactions").insert({
+            id: parsed.data.transaction_id,
+            workspace_id: workspaceId,
+            created_by: user.id,
+            type: "transfer",
+            account_id: parsed.data.funding_account_id,
+            to_account_id: parsed.data.target_account_id,
+            category_id: null,
+            amount: Math.round(totalAmount * 100) / 100,
+            transaction_date: parsed.data.paid_date,
+            payee: null,
+            note:
+              payload.transaction.note ??
+              `Bayar ${targetBills.length} tagihan sekaligus`,
+          });
+
+          if (txErr && txErr.code !== "23505") {
+            const isCrossCurrency = txErr.message?.includes("Cross-currency");
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: Boolean(isCrossCurrency),
+              error: isCrossCurrency
+                ? "Mata uang akun sumber dan akun tagihan harus sama."
+                : "Gagal mencatat transfer pembayaran tagihan.",
+            });
+            break;
+          }
+
+          const idsToMarkPaid = targetBills.map((b) => b.id);
+          const { error: updateErr } = await supabase
+            .from("bills")
+            .update({
+              status: "paid",
+              paid_at: new Date().toISOString(),
+              paid_transaction_id: parsed.data.transaction_id,
+            })
+            .in("id", idsToMarkPaid);
+
+          if (updateErr) {
+            results.push({
+              mutationId,
+              ok: false,
+              error: "Gagal menandai tagihan sebagai lunas.",
+            });
+            break;
+          }
+
+          pathsToRevalidate.add("/bills");
+          pathsToRevalidate.add("/transactions");
+          pathsToRevalidate.add("/dashboard");
+          pathsToRevalidate.add("/accounts");
+          pathsToRevalidate.add("/budgets");
+          pathsToRevalidate.add("/reports");
+          results.push({ mutationId, ok: true });
+          break;
+        }
+
+        case "bill:delete": {
+          const idCheck = uuidSchema.safeParse(payload.id);
+          if (!idCheck.success) {
+            results.push({
+              mutationId,
+              ok: false,
+              fatal: true,
+              error: "ID tagihan tidak valid.",
+            });
+            break;
+          }
+
+          const { error } = await supabase
+            .from("bills")
+            .delete()
+            .eq("id", idCheck.data);
+
+          if (error) {
+            results.push({
+              mutationId,
+              ok: false,
+              error: "Gagal menghapus tagihan.",
+            });
+            break;
+          }
+
+          pathsToRevalidate.add("/bills");
+          pathsToRevalidate.add("/dashboard");
           results.push({ mutationId, ok: true });
           break;
         }

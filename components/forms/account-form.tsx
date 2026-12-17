@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
 import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { useToast } from "@/components/ui/toast-provider";
+import { isCreditAccountType } from "@/lib/bills";
 import { generateClientUuid } from "@/lib/optimistic/storage";
 import type { OptimisticAccountRecord } from "@/lib/optimistic/types";
 
@@ -11,6 +12,7 @@ const ACCOUNT_TYPE_OPTIONS = [
   { value: "cash", label: "Tunai / Kas" },
   { value: "bank", label: "Rekening Bank" },
   { value: "ewallet", label: "E-Wallet" },
+  { value: "paylater", label: "PayLater" },
   { value: "credit_card", label: "Kartu Kredit" },
   { value: "investment", label: "Investasi" },
   { value: "other", label: "Lainnya" },
@@ -27,9 +29,13 @@ export function AccountForm({
   const { toast } = useToast();
 
   const [currency, setCurrency] = useState(defaultCurrency);
+  const [accountType, setAccountType] =
+    useState<OptimisticAccountRecord["type"]>("bank");
   const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+
+  const isCredit = isCreditAccountType(accountType);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -41,14 +47,48 @@ export function AccountForm({
       return;
     }
 
-    const type = String(
-      formData.get("type") ?? "bank"
-    ) as OptimisticAccountRecord["type"];
+    const type = accountType;
     const rawBalance = String(formData.get("initial_balance") ?? "").trim();
     const initialBalance = rawBalance === "" ? 0 : Number(rawBalance);
     if (!Number.isFinite(initialBalance)) {
       setError("Saldo awal harus berupa angka valid.");
       return;
+    }
+
+    let creditLimit: number | null = null;
+    let billingDay: number | null = null;
+    let dueDay: number | null = null;
+
+    if (isCredit) {
+      const rawLimit = String(formData.get("credit_limit") ?? "").trim();
+      if (rawLimit !== "") {
+        const parsedLimit = Number(rawLimit);
+        if (!Number.isFinite(parsedLimit) || parsedLimit < 0) {
+          setError("Limit kredit harus berupa angka valid (>= 0).");
+          return;
+        }
+        creditLimit = parsedLimit;
+      }
+
+      const rawBillingDay = String(formData.get("billing_day") ?? "").trim();
+      if (rawBillingDay !== "") {
+        const parsedDay = Number(rawBillingDay);
+        if (!Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 31) {
+          setError("Tanggal cetak tagihan harus antara 1 sampai 31.");
+          return;
+        }
+        billingDay = parsedDay;
+      }
+
+      const rawDueDay = String(formData.get("due_day") ?? "").trim();
+      if (rawDueDay !== "") {
+        const parsedDay = Number(rawDueDay);
+        if (!Number.isInteger(parsedDay) || parsedDay < 1 || parsedDay > 31) {
+          setError("Tanggal jatuh tempo harus antara 1 sampai 31.");
+          return;
+        }
+        dueDay = parsedDay;
+      }
     }
 
     enqueue({
@@ -60,6 +100,9 @@ export function AccountForm({
         type,
         currency,
         initial_balance: initialBalance,
+        credit_limit: creditLimit,
+        billing_day: billingDay,
+        due_day: dueDay,
         is_archived: false,
       },
     });
@@ -67,6 +110,7 @@ export function AccountForm({
     setError(null);
     formRef.current?.reset();
     setCurrency(defaultCurrency);
+    setAccountType("bank");
     setResetKey((k) => k + 1);
 
     toast({
@@ -107,7 +151,11 @@ export function AccountForm({
             type="text"
             required
             maxLength={60}
-            placeholder="Mis. BCA Utama, GoPay"
+            placeholder={
+              isCredit
+                ? "Mis. SPayLater, Kredivo, CC BCA"
+                : "Mis. BCA Utama, GoPay"
+            }
             className="neo-input text-sm"
           />
         </div>
@@ -122,7 +170,10 @@ export function AccountForm({
           <select
             id="account_type"
             name="type"
-            defaultValue="bank"
+            value={accountType}
+            onChange={(e) =>
+              setAccountType(e.target.value as OptimisticAccountRecord["type"])
+            }
             className="neo-input text-sm"
           >
             {ACCOUNT_TYPE_OPTIONS.map((opt) => (
@@ -159,7 +210,7 @@ export function AccountForm({
             htmlFor="initial_balance"
             className="block text-sm font-bold text-[#121212]"
           >
-            Saldo awal
+            {isCredit ? "Saldo awal (0 jika belum ada tagihan)" : "Saldo awal"}
           </label>
           <CurrencyInput
             key={resetKey}
@@ -170,6 +221,74 @@ export function AccountForm({
           />
         </div>
       </div>
+
+      {isCredit ? (
+        <div className="rounded-lg border-2 border-[#121212] bg-[#FFDE59]/35 p-4 space-y-3">
+          <div>
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#121212]">
+              Pengaturan Tagihan{" "}
+              {accountType === "paylater" ? "PayLater" : "Kartu Kredit"}
+            </p>
+            <p className="text-xs font-medium text-[#525252]">
+              Transaksi pengeluaran dengan akun ini otomatis masuk ke menu{" "}
+              <span className="font-bold text-[#121212]">Tagihan</span>.
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="credit_limit"
+                className="block text-xs font-bold text-[#121212]"
+              >
+                Limit kredit (opsional)
+              </label>
+              <CurrencyInput
+                key={`limit-${resetKey}`}
+                id="credit_limit"
+                name="credit_limit"
+                currency={currency}
+                placeholder="Mis. 5.000.000"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="billing_day"
+                className="block text-xs font-bold text-[#121212]"
+              >
+                Tgl cetak tagihan (1–31)
+              </label>
+              <input
+                id="billing_day"
+                name="billing_day"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="Mis. 25"
+                className="neo-input text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="due_day"
+                className="block text-xs font-bold text-[#121212]"
+              >
+                Tgl jatuh tempo (1–31)
+              </label>
+              <input
+                id="due_day"
+                name="due_day"
+                type="number"
+                min={1}
+                max={31}
+                placeholder="Mis. 5"
+                className="neo-input text-sm"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <button
         type="submit"

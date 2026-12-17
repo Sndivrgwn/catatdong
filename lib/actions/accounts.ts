@@ -34,6 +34,9 @@ export async function createAccount(
     type: formData.get("type"),
     currency: formData.get("currency") || "IDR",
     initial_balance: formData.get("initial_balance"),
+    credit_limit: formData.get("credit_limit"),
+    billing_day: formData.get("billing_day"),
+    due_day: formData.get("due_day"),
   });
 
   if (!parsed.success) {

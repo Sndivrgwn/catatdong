@@ -1,6 +1,13 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { BarChart3, Repeat, Settings, Tags, Target } from "lucide-react";
+import {
+  BarChart3,
+  ReceiptText,
+  Repeat,
+  Settings,
+  Tags,
+  Target,
+} from "lucide-react";
 import { QuickAddModal } from "@/components/forms/quick-add-modal";
 import {
   AppSidebar,
@@ -44,6 +51,14 @@ async function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <div className="flex items-center gap-1.5">
+            <Link
+              href="/bills"
+              prefetch={true}
+              aria-label="Tagihan"
+              className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-[#121212] bg-[#FAF9F6] active:bg-[#FFDE59]"
+            >
+              <ReceiptText className="h-4 w-4" strokeWidth={2.5} />
+            </Link>
             <Link
               href="/reports"
               prefetch={true}

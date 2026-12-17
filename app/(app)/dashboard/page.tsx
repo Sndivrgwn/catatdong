@@ -61,6 +61,7 @@ async function DashboardContent() {
     { data: recentTx },
     { data: sixMonthTx },
     { data: categories },
+    { data: unpaidBills },
   ] = await Promise.all([
     supabase
       .from("accounts")
@@ -95,6 +96,12 @@ async function DashboardContent() {
       .from("categories")
       .select("id, name, color")
       .eq("workspace_id", activeWorkspace.id),
+    supabase
+      .from("bills")
+      .select("id, amount, due_date, title")
+      .eq("workspace_id", activeWorkspace.id)
+      .eq("status", "unpaid")
+      .order("due_date", { ascending: true }),
   ]);
 
   const balanceMap = new Map(
@@ -200,6 +207,12 @@ async function DashboardContent() {
       initialBuckets={buckets}
       initialTopCategories={initialTopCategories}
       initialRecentTx={initialRecentTx}
+      initialUnpaidBills={(unpaidBills ?? []).map((b) => ({
+        id: b.id,
+        title: b.title,
+        amount: Number(b.amount),
+        due_date: b.due_date,
+      }))}
     />
   );
 }

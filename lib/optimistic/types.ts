@@ -21,10 +21,42 @@ export type OptimisticAccountRecord = {
   id: string;
   workspace_id: string;
   name: string;
-  type: "cash" | "bank" | "ewallet" | "credit_card" | "investment" | "other";
+  type:
+    | "cash"
+    | "bank"
+    | "ewallet"
+    | "credit_card"
+    | "paylater"
+    | "investment"
+    | "other";
   currency: string;
   initial_balance: number;
+  credit_limit: number | null;
+  billing_day: number | null;
+  due_day: number | null;
   is_archived: boolean;
+};
+
+export type OptimisticBillRecord = {
+  id: string;
+  workspace_id: string;
+  account_id: string | null;
+  transaction_id: string | null;
+  category_id: string | null;
+  title: string;
+  amount: number;
+  due_date: string;
+  status: "unpaid" | "paid";
+  installment_number: number;
+  installment_total: number;
+  note: string | null;
+  paid_at: string | null;
+  paid_transaction_id: string | null;
+  // Display metadata for instant optimistic rendering
+  accountName: string | null;
+  accountType: string | null;
+  categoryName: string | null;
+  currency: string;
 };
 
 export type OptimisticCategoryRecord = {
@@ -87,7 +119,11 @@ export type OptimisticRecurringRecord = {
 };
 
 export type MutationPayload =
-  | { kind: "transaction:create"; data: OptimisticTransactionRecord }
+  | {
+      kind: "transaction:create";
+      data: OptimisticTransactionRecord;
+      bills?: OptimisticBillRecord[];
+    }
   | {
       kind: "transaction:update";
       data: OptimisticTransactionRecord;
@@ -136,7 +172,24 @@ export type MutationPayload =
       nextRunDate: string;
       shouldDeactivate: boolean;
       transaction: OptimisticTransactionRecord;
-    };
+    }
+  | { kind: "bill:create"; data: OptimisticBillRecord }
+  | {
+      kind: "bill:pay";
+      billId: string;
+      fundingAccountId: string;
+      paidDate: string;
+      transaction: OptimisticTransactionRecord;
+    }
+  | {
+      kind: "bill:pay_bulk";
+      billIds: string[];
+      fundingAccountId: string;
+      targetAccountId: string;
+      paidDate: string;
+      transaction: OptimisticTransactionRecord;
+    }
+  | { kind: "bill:delete"; id: string };
 
 export type OutboxItemStatus = "pending" | "syncing" | "failed";
 

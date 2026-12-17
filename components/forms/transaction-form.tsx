@@ -4,13 +4,21 @@ import { useMemo, useRef, useState } from "react";
 import { CurrencyInput } from "@/components/forms/currency-input";
 import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { useToast } from "@/components/ui/toast-provider";
+import {
+  buildBillsForCreditTransaction,
+  computeFirstDueDate,
+  isCreditAccountType,
+} from "@/lib/bills";
 import { formatCurrency, getTodayIsoDate } from "@/lib/money";
 import { generateClientUuid } from "@/lib/optimistic/storage";
 
 type AccountOption = {
   id: string;
   name: string;
+  type?: string;
   currency: string;
+  billing_day?: number | null;
+  due_day?: number | null;
 };
 
 type CategoryOption = {
@@ -41,7 +49,10 @@ export function TransactionForm({
         map.set(m.payload.data.id, {
           id: m.payload.data.id,
           name: m.payload.data.name,
+          type: m.payload.data.type,
           currency: m.payload.data.currency,
+          billing_day: m.payload.data.billing_day,
+          due_day: m.payload.data.due_day,
         });
       } else if (m.payload.kind === "account:toggle_archive") {
         if (m.payload.is_archived) map.delete(m.payload.id);
@@ -71,6 +82,9 @@ export function TransactionForm({
     "expense"
   );
   const [accountId, setAccountId] = useState(liveAccounts[0]?.id ?? "");
+  const [txDateValue, setTxDateValue] = useState(getTodayIsoDate());
+  const [installmentTotal, setInstallmentTotal] = useState(1);
+  const [customDueDate, setCustomDueDate] = useState("");
   const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -80,6 +94,16 @@ export function TransactionForm({
     : liveAccounts[0]?.id ?? "";
 
   const selectedAccount = liveAccounts.find((a) => a.id === effectiveAccountId);
+  const isCreditExpense =
+    txType === "expense" && isCreditAccountType(selectedAccount?.type);
+  const suggestedDueDate = isCreditExpense
+    ? computeFirstDueDate(
+        txDateValue,
+        selectedAccount?.billing_day,
+        selectedAccount?.due_day
+      )
+    : "";
+  const effectiveDueDate = customDueDate || suggestedDueDate;
   const filteredCategories = liveCategories.filter((c) => c.type === txType);
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
@@ -127,10 +151,33 @@ export function TransactionForm({
         ? liveCategories.find((c) => c.id === rawCategory) ?? null
         : null;
 
+    const txId = generateClientUuid();
+    const bills = isCreditExpense
+      ? buildBillsForCreditTransaction({
+          workspaceId,
+          transactionId: txId,
+          accountId: selectedAccount.id,
+          accountName: selectedAccount.name,
+          accountType: selectedAccount.type ?? "paylater",
+          currency: selectedAccount.currency,
+          categoryId: selectedCat?.id ?? null,
+          categoryName: selectedCat?.name ?? null,
+          title:
+            payee ||
+            note ||
+            selectedCat?.name ||
+            `Tagihan ${selectedAccount.name}`,
+          totalAmount: amount,
+          firstDueDate: effectiveDueDate || computeFirstDueDate(txDate),
+          installmentTotal,
+          note,
+        })
+      : undefined;
+
     enqueue({
       kind: "transaction:create",
       data: {
-        id: generateClientUuid(),
+        id: txId,
         workspace_id: workspaceId,
         type: txType,
         account_id: selectedAccount.id,
@@ -146,16 +193,22 @@ export function TransactionForm({
         categoryColor: selectedCat?.color ?? null,
         currency: selectedAccount.currency,
       },
+      bills,
     });
 
     setError(null);
     formRef.current?.reset();
+    setTxDateValue(getTodayIsoDate());
+    setInstallmentTotal(1);
+    setCustomDueDate("");
     setResetKey((k) => k + 1);
 
     toast({
-      message: `Transaksi ${formatCurrency(amount, selectedAccount.currency, locale)} tercatat`,
+      message: isCreditExpense
+        ? `Transaksi ${formatCurrency(amount, selectedAccount.currency, locale)} masuk ke Tagihan${installmentTotal > 1 ? ` (${installmentTotal}x cicilan)` : ""}`
+        : `Transaksi ${formatCurrency(amount, selectedAccount.currency, locale)} tercatat`,
       variant: "success",
-      duration: 2400,
+      duration: 2800,
     });
   }
 
@@ -254,13 +307,22 @@ export function TransactionForm({
             id="tx_account"
             name="account_id"
             value={effectiveAccountId}
-            onChange={(e) => setAccountId(e.target.value)}
+            onChange={(e) => {
+              setAccountId(e.target.value);
+              setCustomDueDate("");
+            }}
             required
             className="neo-input text-sm"
           >
             {liveAccounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
-                {acc.name} ({acc.currency})
+                {acc.name}
+                {acc.type === "paylater"
+                  ? " [PayLater]"
+                  : acc.type === "credit_card"
+                    ? " [Kredit]"
+                    : ""}{" "}
+                ({acc.currency})
               </option>
             ))}
           </select>
@@ -329,7 +391,11 @@ export function TransactionForm({
             name="transaction_date"
             type="date"
             required
-            defaultValue={getTodayIsoDate()}
+            value={txDateValue}
+            onChange={(e) => {
+              setTxDateValue(e.target.value);
+              setCustomDueDate("");
+            }}
             className="neo-input text-sm"
           />
         </div>
@@ -368,6 +434,79 @@ export function TransactionForm({
           />
         </div>
       </div>
+
+      {isCreditExpense ? (
+        <div className="rounded-lg border-2 border-[#121212] bg-[#FFDE59]/35 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-extrabold uppercase tracking-wider text-[#121212]">
+                Masuk ke Tagihan · {selectedAccount?.name}
+              </p>
+              <p className="text-xs font-medium text-[#525252]">
+                Pilih bayar penuh atau bagi ke beberapa cicilan bulanan.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[1, 3, 6, 12].map((tenor) => (
+                <button
+                  key={tenor}
+                  type="button"
+                  onClick={() => setInstallmentTotal(tenor)}
+                  className={`rounded-md border-2 border-[#121212] px-2.5 py-1 text-xs font-bold transition-all ${
+                    installmentTotal === tenor
+                      ? "bg-[#FFDE59] shadow-[2px_2px_0px_0px_#121212]"
+                      : "bg-white hover:bg-[#FAF9F6]"
+                  }`}
+                >
+                  {tenor === 1 ? "Penuh (1x)" : `${tenor}x`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label
+                htmlFor="tx_installment"
+                className="block text-xs font-bold text-[#121212]"
+              >
+                Tenor cicilan (1–36 bulan)
+              </label>
+              <input
+                id="tx_installment"
+                type="number"
+                min={1}
+                max={36}
+                value={installmentTotal}
+                onChange={(e) =>
+                  setInstallmentTotal(
+                    Math.max(1, Math.min(36, Number(e.target.value) || 1))
+                  )
+                }
+                className="neo-input text-sm"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="tx_due_date"
+                className="block text-xs font-bold text-[#121212]"
+              >
+                {installmentTotal > 1
+                  ? "Jatuh tempo cicilan pertama"
+                  : "Tanggal jatuh tempo tagihan"}
+              </label>
+              <input
+                id="tx_due_date"
+                type="date"
+                value={effectiveDueDate}
+                onChange={(e) => setCustomDueDate(e.target.value)}
+                className="neo-input text-sm"
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <button
         type="submit"

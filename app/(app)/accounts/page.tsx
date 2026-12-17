@@ -27,7 +27,9 @@ async function AccountsContent() {
   const [{ data: accounts }, { data: balances }] = await Promise.all([
     supabase
       .from("accounts")
-      .select("id, name, type, currency, initial_balance, is_archived")
+      .select(
+        "id, name, type, currency, initial_balance, credit_limit, billing_day, due_day, is_archived"
+      )
       .eq("workspace_id", activeWorkspace.id)
       .order("is_archived", { ascending: true })
       .order("sort_order", { ascending: true })
@@ -48,6 +50,10 @@ async function AccountsContent() {
     type: account.type,
     currency: account.currency,
     initial_balance: Number(account.initial_balance),
+    credit_limit:
+      account.credit_limit !== null ? Number(account.credit_limit) : null,
+    billing_day: account.billing_day,
+    due_day: account.due_day,
     is_archived: account.is_archived,
     balance: balanceMap.get(account.id) ?? 0,
   }));
@@ -59,7 +65,8 @@ async function AccountsContent() {
           Akun & Dompet
         </h1>
         <p className="mt-0.5 text-sm font-medium text-[#525252]">
-          Kelola dompet tunai, rekening bank, e-wallet, dan pantau saldo aktual.
+          Kelola dompet tunai, rekening bank, e-wallet, kartu kredit, hingga akun
+          PayLater.
         </p>
       </div>
 

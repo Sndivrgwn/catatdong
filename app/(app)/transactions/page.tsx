@@ -117,7 +117,7 @@ async function TransactionsContent({ params }: { params: SearchParamsShape }) {
     await Promise.all([
       supabase
         .from("accounts")
-        .select("id, name, currency, is_archived")
+        .select("id, name, type, currency, billing_day, due_day, is_archived")
         .eq("workspace_id", activeWorkspace.id)
         .order("sort_order", { ascending: true }),
       supabase

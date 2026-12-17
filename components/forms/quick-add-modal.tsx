@@ -4,6 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useOptimisticStore } from "@/components/providers/optimistic-provider";
 import { useToast } from "@/components/ui/toast-provider";
+import {
+  buildBillsForCreditTransaction,
+  computeFirstDueDate,
+  isCreditAccountType,
+  splitInstallmentAmounts,
+} from "@/lib/bills";
 import { generateClientUuid } from "@/lib/optimistic/storage";
 import {
   formatCurrency,
@@ -15,7 +21,10 @@ import {
 export type QuickAddAccount = {
   id: string;
   name: string;
+  type?: string;
   currency: string;
+  billing_day?: number | null;
+  due_day?: number | null;
 };
 
 export type QuickAddCategory = {
@@ -53,7 +62,10 @@ export function QuickAddModal({
         map.set(m.payload.data.id, {
           id: m.payload.data.id,
           name: m.payload.data.name,
+          type: m.payload.data.type,
           currency: m.payload.data.currency,
+          billing_day: m.payload.data.billing_day,
+          due_day: m.payload.data.due_day,
         });
       } else if (m.payload.kind === "account:toggle_archive") {
         if (m.payload.is_archived) map.delete(m.payload.id);
@@ -90,6 +102,8 @@ export function QuickAddModal({
   const [txDate, setTxDate] = useState(getTodayIsoDate());
   const [payee, setPayee] = useState("");
   const [note, setNote] = useState("");
+  const [installmentTotal, setInstallmentTotal] = useState(1);
+  const [customDueDate, setCustomDueDate] = useState("");
   const [showAllCats, setShowAllCats] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -105,6 +119,24 @@ export function QuickAddModal({
     liveAccounts.find((a) => a.id === effectiveAccountId) ?? liveAccounts[0];
   const currency = selectedAccount?.currency ?? "IDR";
   const allowDecimals = currency !== "IDR";
+  const isCreditExpense =
+    txType === "expense" && isCreditAccountType(selectedAccount?.type);
+  const suggestedDueDate = isCreditExpense
+    ? computeFirstDueDate(
+        txDate,
+        selectedAccount?.billing_day,
+        selectedAccount?.due_day
+      )
+    : "";
+  const effectiveDueDate = customDueDate || suggestedDueDate;
+  const numericPreviewAmount = Number(rawAmount);
+  const perInstallmentPreview =
+    isCreditExpense &&
+    installmentTotal > 1 &&
+    Number.isFinite(numericPreviewAmount) &&
+    numericPreviewAmount > 0
+      ? splitInstallmentAmounts(numericPreviewAmount, installmentTotal, currency)[0]
+      : null;
 
   const filteredCategories = liveCategories.filter((c) => c.type === txType);
   const visibleCategories = showAllCats
@@ -210,11 +242,34 @@ export function QuickAddModal({
       ? txDate
       : getTodayIsoDate();
 
+    const txId = generateClientUuid();
+    const bills = isCreditExpense
+      ? buildBillsForCreditTransaction({
+          workspaceId,
+          transactionId: txId,
+          accountId: effectiveAccountId,
+          accountName: selectedAccount.name,
+          accountType: selectedAccount.type ?? "paylater",
+          currency: selectedAccount.currency,
+          categoryId: selectedCategory?.id ?? null,
+          categoryName: selectedCategory?.name ?? null,
+          title:
+            cleanPayee ||
+            cleanNote ||
+            selectedCategory?.name ||
+            `Tagihan ${selectedAccount.name}`,
+          totalAmount: numericAmount,
+          firstDueDate: effectiveDueDate || computeFirstDueDate(finalDate),
+          installmentTotal,
+          note: cleanNote,
+        })
+      : undefined;
+
     // Enqueue synchronously into durable outbox -> UI updates in <1ms!
     enqueue({
       kind: "transaction:create",
       data: {
-        id: generateClientUuid(),
+        id: txId,
         workspace_id: workspaceId,
         type: txType,
         account_id: effectiveAccountId,
@@ -230,6 +285,7 @@ export function QuickAddModal({
         categoryColor: selectedCategory?.color ?? null,
         currency: selectedAccount.currency,
       },
+      bills,
     });
 
     // Reset & close immediately
@@ -238,6 +294,8 @@ export function QuickAddModal({
     setCategoryId("");
     setPayee("");
     setNote("");
+    setInstallmentTotal(1);
+    setCustomDueDate("");
     setTxDate(getTodayIsoDate());
     setOpen(false);
 
@@ -247,9 +305,11 @@ export function QuickAddModal({
         : `${txType === "income" ? "+" : "-"}${formatCurrency(numericAmount, currency, locale)}${selectedCategory ? ` · ${selectedCategory.name}` : ""}`;
 
     toast({
-      message: `${label} tercatat`,
+      message: isCreditExpense
+        ? `${label} masuk ke Tagihan${installmentTotal > 1 ? ` (${installmentTotal}x)` : ""}`
+        : `${label} tercatat`,
       variant: "success",
-      duration: 2400,
+      duration: 2600,
     });
   }
 
@@ -388,23 +448,96 @@ export function QuickAddModal({
               <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {liveAccounts.map((acc) => {
                   const selected = effectiveAccountId === acc.id;
+                  const isCreditAcc = isCreditAccountType(acc.type);
                   return (
                     <button
                       key={acc.id}
                       type="button"
-                      onClick={() => setAccountId(acc.id)}
+                      onClick={() => {
+                        setAccountId(acc.id);
+                        setCustomDueDate("");
+                      }}
                       className={`shrink-0 rounded-full border-2 border-[#121212] px-3.5 py-1.5 text-xs font-bold transition-all ${
                         selected
-                          ? "bg-[#FFDE59] shadow-[2px_2px_0px_0px_#121212]"
+                          ? isCreditAcc
+                            ? "bg-[#FB923C] shadow-[2px_2px_0px_0px_#121212]"
+                            : "bg-[#FFDE59] shadow-[2px_2px_0px_0px_#121212]"
                           : "bg-white hover:bg-[#f4f2ec]"
                       }`}
                     >
                       {acc.name}
+                      {acc.type === "paylater" ? " · PayLater" : ""}
                     </button>
                   );
                 })}
               </div>
             </div>
+
+            {/* PayLater / Credit Card Billing Options */}
+            {isCreditExpense ? (
+              <div className="rounded-lg border-2 border-[#121212] bg-[#FFDE59]/35 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#121212]">
+                    Skema Tagihan ({selectedAccount?.name})
+                  </p>
+                  <div className="flex gap-1">
+                    {[1, 3, 6, 12].map((tenor) => (
+                      <button
+                        key={tenor}
+                        type="button"
+                        onClick={() => setInstallmentTotal(tenor)}
+                        className={`rounded border-2 border-[#121212] px-2 py-0.5 text-[11px] font-bold ${
+                          installmentTotal === tenor
+                            ? "bg-[#FFDE59] shadow-[1px_1px_0px_0px_#121212]"
+                            : "bg-white"
+                        }`}
+                      >
+                        {tenor === 1 ? "1x" : `${tenor}x`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#525252]">
+                      Tenor (bulan)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={36}
+                      value={installmentTotal}
+                      onChange={(e) =>
+                        setInstallmentTotal(
+                          Math.max(1, Math.min(36, Number(e.target.value) || 1))
+                        )
+                      }
+                      className="neo-input mt-0.5 py-1 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#525252]">
+                      Jatuh tempo
+                    </label>
+                    <input
+                      type="date"
+                      value={effectiveDueDate}
+                      onChange={(e) => setCustomDueDate(e.target.value)}
+                      className="neo-input mt-0.5 py-1 text-xs"
+                    />
+                  </div>
+                </div>
+                {perInstallmentPreview ? (
+                  <p className="text-[11px] font-bold text-[#121212]">
+                    Estimasi cicilan:{" "}
+                    <span className="font-money">
+                      {formatCurrency(perInstallmentPreview, currency, locale)}
+                    </span>
+                    /bulan × {installmentTotal}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
 
             {/* Destination Account OR Category Grid */}
             {txType === "transfer" ? (
@@ -504,7 +637,10 @@ export function QuickAddModal({
                   type="date"
                   required
                   value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
+                  onChange={(e) => {
+                    setTxDate(e.target.value);
+                    setCustomDueDate("");
+                  }}
                   className="neo-input text-xs"
                 />
                 <input

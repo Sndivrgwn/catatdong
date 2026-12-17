@@ -14,9 +14,12 @@ export type Database = {
     Tables: {
       accounts: {
         Row: {
+          billing_day: number | null;
           color: string | null;
           created_at: string;
+          credit_limit: number | null;
           currency: string;
+          due_day: number | null;
           icon: string | null;
           id: string;
           initial_balance: number;
@@ -28,9 +31,12 @@ export type Database = {
           workspace_id: string;
         };
         Insert: {
+          billing_day?: number | null;
           color?: string | null;
           created_at?: string;
+          credit_limit?: number | null;
           currency?: string;
+          due_day?: number | null;
           icon?: string | null;
           id?: string;
           initial_balance?: number;
@@ -42,9 +48,12 @@ export type Database = {
           workspace_id: string;
         };
         Update: {
+          billing_day?: number | null;
           color?: string | null;
           created_at?: string;
+          credit_limit?: number | null;
           currency?: string;
+          due_day?: number | null;
           icon?: string | null;
           id?: string;
           initial_balance?: number;
@@ -113,6 +122,109 @@ export type Database = {
           },
           {
             foreignKeyName: "attachments_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      bills: {
+        Row: {
+          account_id: string | null;
+          amount: number;
+          category_id: string | null;
+          created_at: string;
+          created_by: string;
+          due_date: string;
+          id: string;
+          installment_number: number;
+          installment_total: number;
+          note: string | null;
+          paid_at: string | null;
+          paid_transaction_id: string | null;
+          status: Database["public"]["Enums"]["bill_status"];
+          title: string;
+          transaction_id: string | null;
+          updated_at: string;
+          workspace_id: string;
+        };
+        Insert: {
+          account_id?: string | null;
+          amount: number;
+          category_id?: string | null;
+          created_at?: string;
+          created_by: string;
+          due_date: string;
+          id?: string;
+          installment_number?: number;
+          installment_total?: number;
+          note?: string | null;
+          paid_at?: string | null;
+          paid_transaction_id?: string | null;
+          status?: Database["public"]["Enums"]["bill_status"];
+          title: string;
+          transaction_id?: string | null;
+          updated_at?: string;
+          workspace_id: string;
+        };
+        Update: {
+          account_id?: string | null;
+          amount?: number;
+          category_id?: string | null;
+          created_at?: string;
+          created_by?: string;
+          due_date?: string;
+          id?: string;
+          installment_number?: number;
+          installment_total?: number;
+          note?: string | null;
+          paid_at?: string | null;
+          paid_transaction_id?: string | null;
+          status?: Database["public"]["Enums"]["bill_status"];
+          title?: string;
+          transaction_id?: string | null;
+          updated_at?: string;
+          workspace_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "bills_account_id_fkey";
+            columns: ["account_id"];
+            isOneToOne: false;
+            referencedRelation: "accounts";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_category_id_fkey";
+            columns: ["category_id"];
+            isOneToOne: false;
+            referencedRelation: "categories";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_paid_transaction_id_fkey";
+            columns: ["paid_transaction_id"];
+            isOneToOne: false;
+            referencedRelation: "transactions";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_transaction_id_fkey";
+            columns: ["transaction_id"];
+            isOneToOne: false;
+            referencedRelation: "transactions";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_workspace_id_fkey";
             columns: ["workspace_id"];
             isOneToOne: false;
             referencedRelation: "workspaces";
@@ -684,8 +796,10 @@ export type Database = {
         | "bank"
         | "ewallet"
         | "credit_card"
+        | "paylater"
         | "investment"
         | "other";
+      bill_status: "unpaid" | "paid";
       category_type: "income" | "expense";
       recurrence_freq: "daily" | "weekly" | "monthly" | "yearly";
       transaction_type: "income" | "expense" | "transfer";

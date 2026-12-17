@@ -72,7 +72,7 @@ export const getActiveAccountsAndCategories = cache(
     const [{ data: accounts }, { data: categories }] = await Promise.all([
       supabase
         .from("accounts")
-        .select("id, name, currency")
+        .select("id, name, type, currency, billing_day, due_day")
         .eq("workspace_id", workspaceId)
         .eq("is_archived", false)
         .order("sort_order", { ascending: true }),

@@ -39,7 +39,11 @@ export function computePendingAccountBalanceDeltas(
     const p = m.payload;
     if (p.kind === "transaction:create") {
       applyTxEffect(p.data, 1);
-    } else if (p.kind === "recurring:run_now") {
+    } else if (
+      p.kind === "recurring:run_now" ||
+      p.kind === "bill:pay" ||
+      p.kind === "bill:pay_bulk"
+    ) {
       applyTxEffect(p.transaction, 1);
     } else if (p.kind === "transaction:update") {
       if (p.previous) {
@@ -69,7 +73,11 @@ export function extractPendingTransactionChanges(mutations: OutboxMutation[]) {
       deletedIds.delete(p.data.id);
       created.set(p.data.id, p.data);
       pendingIds.add(p.data.id);
-    } else if (p.kind === "recurring:run_now") {
+    } else if (
+      p.kind === "recurring:run_now" ||
+      p.kind === "bill:pay" ||
+      p.kind === "bill:pay_bulk"
+    ) {
       deletedIds.delete(p.transaction.id);
       created.set(p.transaction.id, p.transaction);
       pendingIds.add(p.transaction.id);
@@ -123,7 +131,11 @@ export function computePendingExpenseDeltasByCategory(
       if (p.data.type === "expense" && inRange(p.data.transaction_date)) {
         add(p.data.category_id, p.data.amount);
       }
-    } else if (p.kind === "recurring:run_now") {
+    } else if (
+      p.kind === "recurring:run_now" ||
+      p.kind === "bill:pay" ||
+      p.kind === "bill:pay_bulk"
+    ) {
       if (
         p.transaction.type === "expense" &&
         inRange(p.transaction.transaction_date)
